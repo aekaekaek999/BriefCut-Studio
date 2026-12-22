@@ -66,6 +66,68 @@ def run_full_pipeline(
             shutil.copy2(brief_pdf_path, dest_brief)
         brief_data = parse_brief_pdf(dest_brief)
         log(f"2/6 Parsed brief PDF: {brief_data['page_count']} pages, {len(brief_data['drive_files'])} Drive file links.")
+
+        # Auto-download linked VO & footage from Google Drive if 01_Voice_Over is empty
+        vo_dir_check = os.path.join(project_dir, "01_Voice_Over")
+        has_local_vo = any(glob.glob(os.path.join(vo_dir_check, ext)) for ext in ("*.wav", "*.mp3", "*.m4a"))
+        if not has_local_vo and brief_data["drive_files"]:
+            import urllib.request
+            import urllib.parse
+            log(f"Auto-downloading {len(brief_data['drive_files'])} linked files from Google Drive...")
+            downloaded_ids = set()
+            dl_ok = 0
+            for page in brief_data["pages"]:
+                sc_num = page["page"] - 1
+                sc_tag = f"S{sc_num}" if sc_num >= 1 else "Extra"
+                for u in page.get("links", []):
+                    dinfo = extract_drive_id(u)
+                    if not dinfo or dinfo["type"] != "file" or dinfo["id"] in downloaded_ids:
+                        continue
+                    fid = dinfo["id"]
+                    downloaded_ids.add(fid)
+                    try:
+                        dl_url = f"https://drive.google.com/uc?export=download&id={fid}"
+                        req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
+                        with urllib.request.urlopen(req, timeout=45) as resp:
+                            cd = resp.headers.get("Content-Disposition", "")
+                            ct = (resp.headers.get("Content-Type") or "").lower()
+                            data = resp.read()
+                        if "text/html" in ct and len(data) < 200000:
+                            continue
+                        # Extract filename from Content-Disposition
+                        fname = ""
+                        m_utf = re.search(r"filename\*=UTF-8''([^;\r\n]+)", cd)
+                        m_std = re.search(r'filename="([^"]+)"', cd)
+                        if m_utf:
+                            fname = urllib.parse.unquote(m_utf.group(1)).strip()
+                        elif m_std:
+                            fname = m_std.group(1).strip()
+                        else:
+                            fname = fid
+                        fname = re.sub(r'[\\/:*?"<>|]+', "_", fname).strip()
+                        ext = os.path.splitext(fname)[1].lower()
+                        if not ext:
+                            if "wav" in ct or data[:4] == b"RIFF":
+                                ext = ".wav"
+                            elif "mp4" in ct or b"ftyp" in data[4:12]:
+                                ext = ".mp4"
+                            elif "png" in ct or data[:4] == b"\x89PNG":
+                                ext = ".png"
+                            elif "jpeg" in ct or "jpg" in ct or data[:2] == b"\xff\xd8":
+                                ext = ".jpg"
+                            fname += ext
+                        if ext in (".wav", ".mp3", ".m4a", ".aac"):
+                            out_f = os.path.join(project_dir, "01_Voice_Over", fname)
+                        else:
+                            sc_dir = os.path.join(project_dir, "02_Footage", sc_tag)
+                            os.makedirs(sc_dir, exist_ok=True)
+                            out_f = os.path.join(sc_dir, fname)
+                        with open(out_f, "wb") as wf:
+                            wf.write(data)
+                        dl_ok += 1
+                    except Exception:
+                        continue
+            log(f"Auto-downloaded {dl_ok}/{len(downloaded_ids)} Drive files into 01_Voice_Over & 02_Footage.")
     else:
         log("2/6 No brief PDF provided — running in local folder auto-assembly mode.")
 
