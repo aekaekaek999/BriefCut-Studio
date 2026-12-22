@@ -149,29 +149,7 @@ def transcribe_vo_files(
                 for w in seg.words:
                     words.append((w.start, w.end, w.word))
 
-        # If we have the exact brief script AND Whisper detected speech bounds, align exact brief text onto speech timing!
-        if brief_script and words:
-            sp_start = max(item["src_in_s"], words[0][0])
-            sp_end = min(item["src_out_s"], words[-1][1])
-            if sp_end <= sp_start + 0.1:
-                sp_start, sp_end = item["src_in_s"], item["src_out_s"]
-
-            chunks = [apply_thai_srt_rules(c, srt_rules) for c in _split_script_to_chunks(brief_script, max_chars)]
-            chunks = [c for c in chunks if c]
-            total_len = sum(len(c) for c in chunks) or 1
-            cur_s = sp_start
-            span = max(0.2, sp_end - sp_start)
-            for ci, ch in enumerate(chunks):
-                dur = span * (len(ch) / total_len)
-                end_s = sp_end if ci == len(chunks) - 1 else min(sp_end, cur_s + dur)
-                t_s = item["timeline_start_s"] + max(0.0, cur_s - item["src_in_s"])
-                t_e = item["timeline_start_s"] + max(0.0, end_s - item["src_in_s"])
-                if t_e > t_s:
-                    blocks.append({"start_s": t_s, "end_s": t_e, "text": ch})
-                cur_s = end_s
-            continue
-
-        # Fallback: group Whisper words into concise single-line blocks
+        # Transcribe strictly from actual spoken audio in footage (brief_script is used ONLY as spelling hint)
         buf_text = ""
         buf_start = None
         buf_end = None
