@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>BriefCut Studio — Premiere Pro</title>
+  <style>
+    body { margin: 0; background: #0b0d12; color: #eef1f7; font-family: "Segoe UI", sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    .topbar { padding: 8px 12px; background: #121620; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .topbar b { font-size: 12px; color: #c5ccff; }
+    .btn { background: linear-gradient(135deg,#6c7bff,#9b5cff); border: none; color: #fff; padding: 5px 10px; border-radius: 7px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .btn-ghost { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: #eef1f7; padding: 5px 10px; border-radius: 7px; font-size: 11px; cursor: pointer; }
+    iframe { flex: 1; border: none; width: 100%; display: none; }
+    .offline-screen { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; gap: 12px; }
+    .offline-card { background: #121620; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 24px; max-width: 340px; }
+    .offline-card h3 { margin: 0 0 8px; font-size: 16px; }
+    .offline-card p { margin: 0 0 16px; font-size: 12px; color: #8b95a9; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <b>⚡ BriefCut Studio (100% Free Offline)</b>
+    <div style="display:flex;gap:6px;">
+      <button class="btn-ghost" onclick="checkEngine()">🔄 รีเฟรช</button>
+      <button class="btn" onclick="manualImport()">+ Import XML / SRT</button>
+    </div>
+  </div>
+
+  <div class="offline-screen" id="offline-box">
+    <div class="offline-card">
+      <h3>กำลังเชื่อมต่อ BriefCut Engine...</h3>
+      <p>กรุณาดับเบิลคลิกเปิดไฟล์ <b>Launch_BriefCut.bat</b> ทิ้งไว้เบื้องหลัง แล้วกดปุ่มด้านล่างเพื่อโหลดหน้าจอทำงานทั้งหมดครับ</p>
+      <button class="btn" onclick="checkEngine()">🔄 เชื่อมต่อใหม่ (Connect)</button>
+    </div>
+  </div>
+
+  <iframe id="app-frame"></iframe>
+
+  <script>
+    var frame = document.getElementById("app-frame");
+    var offlineBox = document.getElementById("offline-box");
+
+    function checkEngine() {
+      fetch("http://127.0.0.1:8765/api/health")
+        .then(function(r) { return r.ok ? r.json() : Promise.reject(); })
+        .then(function() {
+          offlineBox.style.display = "none";
+          frame.style.display = "block";
+          frame.src = "http://127.0.0.1:8765/";
+        })
+        .catch(function() {
+          offlineBox.style.display = "flex";
+          frame.style.display = "none";
+        });
+    }
+
+    function runExtendScript(code) {
+      if (window.__adobe_cep__) {
+        window.__adobe_cep__.evalScript(code);
+      }
+    }
+
+    function importFilesToPremiere(xmlPath, srtPath) {
+      var files = [];
+      if (xmlPath) files.push(xmlPath);
+      if (srtPath) files.push(srtPath);
+      if (!files.length) return;
+      var payload = JSON.stringify(files).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+      runExtendScript("briefcutImportBatch('" + payload + "')");
+    }
+
+    window.addEventListener("message", function(ev) {
+      if (ev.data && ev.data.type === "BRIEFCUT_IMPORT") {
+        importFilesToPremiere(ev.data.xmlPath, ev.data.srtPath);
+      }
+    });
+
+    function manualImport() {
+      var p = prompt("วาง Path ไฟล์ .xml หรือ .srt ที่ต้องการนำเข้า Premiere Pro:");
+      if (p) importFilesToPremiere(p.replace(/^"|"$/g, ""), "");
+    }
+
+    checkEngine();
+  </script>
+</body>
+</html>

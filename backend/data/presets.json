@@ -1,0 +1,108 @@
+[
+  {
+    "id": "peace-por",
+    "name": "PEACE / คุณปอ (อาหารแมว)",
+    "client": "คุณปอ (PEACE)",
+    "badge": "9:16 Vertical",
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "outro_seconds": 3.5,
+    "trim_silence": true,
+    "silence_db": -35,
+    "auto_remove_bg": true,
+    "srt_rules": {
+      "single_line": true,
+      "max_chars": 22,
+      "omit_khrap": true,
+      "space_before_mai_yamok": true,
+      "capitalize_english": true
+    },
+    "style_notes": {
+      "font": "Anuphan-Bold",
+      "normal_color": "#012D72",
+      "highlight_color": "#AF4127",
+      "stroke_color": "#FFFFFF"
+    },
+    "folders": [
+      "00_Brief",
+      "01_Voice_Over",
+      "02_Footage",
+      "03_Subtitles",
+      "04_Music_SFX",
+      "05_Premiere_Project",
+      "06_Export"
+    ]
+  },
+  {
+    "id": "pongkwan-standard",
+    "name": "คุณปองขวัญ (PR → AE 2026)",
+    "client": "คุณปองขวัญ",
+    "badge": "9:16 + AE",
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "outro_seconds": 2.0,
+    "trim_silence": true,
+    "silence_db": -35,
+    "auto_remove_bg": false,
+    "srt_rules": {
+      "single_line": true,
+      "max_chars": 16,
+      "omit_khrap": true,
+      "space_before_mai_yamok": true,
+      "capitalize_english": true
+    },
+    "style_notes": {
+      "font": "Anuphan-Bold",
+      "normal_color": "#FFFFFF",
+      "highlight_color": "#9AF3FB",
+      "highlight_color_2": "#FB9AB1",
+      "stroke_color": "#000000"
+    },
+    "folders": [
+      "00_Brief",
+      "01_Voice_Over",
+      "02_Footage",
+      "03_Subtitles",
+      "04_Music_SFX",
+      "05_Premiere_Project",
+      "06_Export"
+    ]
+  },
+  {
+    "id": "youtube-16x9",
+    "name": "YouTube Horizontal (16:9)",
+    "client": "General YouTube",
+    "badge": "16:9 HD",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "outro_seconds": 3.0,
+    "trim_silence": true,
+    "silence_db": -35,
+    "auto_remove_bg": false,
+    "srt_rules": {
+      "single_line": true,
+      "max_chars": 32,
+      "omit_khrap": false,
+      "space_before_mai_yamok": true,
+      "capitalize_english": true
+    },
+    "style_notes": {
+      "font": "Anuphan-Bold",
+      "normal_color": "#FFFFFF",
+      "highlight_color": "#FFD166",
+      "stroke_color": "#000000"
+    },
+    "folders": [
+      "00_Brief",
+      "01_Voice_Over",
+      "02_Footage",
+      "03_Subtitles",
+      "04_Music_SFX",
+      "05_Premiere_Project",
+      "06_Export"
+    ]
+  }
+]

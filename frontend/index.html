@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BriefCut Studio — Offline Premiere Pro Automation</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">BC</div>
+        <div>
+          <div class="brand-title">BriefCut Studio</div>
+          <div class="brand-sub">Offline NLE Automation</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-tab="pipeline">
+          <span class="nav-icon">⚡</span> Auto Pipeline
+        </button>
+        <button class="nav-item" data-tab="removebg">
+          <span class="nav-icon">✂️</span> Batch Remove BG
+        </button>
+        <button class="nav-item" data-tab="presets">
+          <span class="nav-icon">🎨</span> Client Presets
+        </button>
+        <button class="nav-item" data-tab="premiere">
+          <span class="nav-icon">🎬</span> Premiere Pro Panel
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn-primary" id="btn-auto-update" style="margin-bottom:10px;padding:9px 12px;font-size:12px;">🔄 อัปเดตจาก GitHub</button>
+        <div class="status-pill" id="engine-status">
+          <span class="dot"></span>
+          <span>Offline Engine Ready</span>
+        </div>
+        <div class="version-tag">v1.0.0 • Zero Cloud AI</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <!-- TAB 1: AUTO PIPELINE -->
+      <section class="tab-panel active" id="tab-pipeline">
+        <header class="page-header">
+          <div>
+            <h1>Auto Brief → Premiere Pro</h1>
+            <p>วางลิงก์บีฟหรือโฟลเดอร์งาน แล้วสร้างโฟลเดอร์ + ตัดเสียงเงียบ + ซับไทย SRT + ไฟล์ XML อัตโนมัติแบบ Offline 100%</p>
+          </div>
+          <span class="badge-pro">PRO WORKFLOW</span>
+        </header>
+
+        <div class="grid-2">
+          <!-- Left: Form -->
+          <div class="card">
+            <div class="card-title">1. ตั้งค่าโปรเจกต์ (Project Setup)</div>
+
+            <label class="field-label">เลือก Client Preset</label>
+            <div class="preset-strip" id="pipeline-presets"></div>
+
+            <label class="field-label">โฟลเดอร์งานปลายทาง (Project Folder Path)</label>
+            <input type="text" id="inp-project-dir" class="input" placeholder="เช่น D:\MEDIA AGENCY.TH\21.งานหมอ\..." />
+
+            <label class="field-label">ลิงก์บีฟ Google Drive (Optional — ถ้ามีเน็ต)</label>
+            <input type="text" id="inp-drive-url" class="input" placeholder="https://drive.google.com/file/d/..." />
+
+            <label class="field-label">หรือระบุไฟล์บีฟ PDF ในเครื่อง (Offline)</label>
+            <input type="text" id="inp-brief-pdf" class="input" placeholder="เช่น D:\...\00_Brief\brief.pdf" />
+
+            <div class="toggle-row">
+              <label class="toggle">
+                <input type="checkbox" id="chk-srt" checked />
+                <span>ถอดซับไทย .SRT ออฟไลน์ (faster-whisper)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" id="chk-bg" />
+                <span>ลบพื้นหลังขาวเป็น PNG อัตโนมัติ</span>
+              </label>
+            </div>
+
+            <button class="btn-primary" id="btn-run-pipeline">
+              <span>▶ เริ่มรันระบบอัตโนมัติ (Run Pipeline)</span>
+            </button>
+          </div>
+
+          <!-- Right: Live Console & Output -->
+          <div class="card flex-col">
+            <div class="card-title">
+              <span>2. สถานะการทำงาน (Live Console)</span>
+              <span class="pill-state" id="job-badge">Idle</span>
+            </div>
+
+            <div class="console" id="pipeline-console">
+              <div class="log-muted">พร้อมทำงาน — เลือก Preset และระบุโฟลเดอร์งานแล้วกด Run Pipeline</div>
+            </div>
+
+            <div class="result-box hidden" id="pipeline-result">
+              <div class="result-title">✅ สร้างโปรเจกต์สำเร็จ!</div>
+              <div class="result-grid" id="result-meta"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: BATCH REMOVE BG -->
+      <section class="tab-panel" id="tab-removebg">
+        <header class="page-header">
+          <div>
+            <h1>Batch Remove Background (Offline)</h1>
+            <p>ลบพื้นหลังสีขาว / ตารางหมากรุก เป็น PNG โปร่งใสทีละหลายไฟล์พร้อมสำรองต้นฉบับอัตโนมัติ</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <label class="field-label">วาง Path ไฟล์ภาพ (บรรทัดละ 1 ไฟล์)</label>
+          <textarea id="inp-bg-files" class="textarea" rows="6" placeholder="D:\...\หยดน้ำมันปลา.png&#10;D:\...\แมวชูมือ.jpg"></textarea>
+
+          <div class="slider-grid">
+            <div>
+              <label class="field-label">ความสว่างพื้นหลัง (Luminance: <span id="val-lum">230</span>)</label>
+              <input type="range" id="rng-lum" min="180" max="250" value="230" />
+            </div>
+            <div>
+              <label class="field-label">ความอิ่มสีสูงสุด (Saturation: <span id="val-sat">30</span>)</label>
+              <input type="range" id="rng-sat" min="10" max="60" value="30" />
+            </div>
+            <div>
+              <label class="field-label">ขอบนุ่ม (Feather: <span id="val-feather">1.0</span>px)</label>
+              <input type="range" id="rng-feather" min="0" max="3" step="0.5" value="1.0" />
+            </div>
+          </div>
+
+          <button class="btn-primary" id="btn-run-bg">✂️ ลบพื้นหลังทั้งหมดเป็น PNG</button>
+          <div class="console mt-16" id="bg-console">
+            <div class="log-muted">วาง Path รูปภาพด้านบนแล้วกดปุ่มเพื่อเริ่มลบพื้นหลังแบบ Offline</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CLIENT PRESETS -->
+      <section class="tab-panel" id="tab-presets">
+        <header class="page-header">
+          <div>
+            <h1>Client Presets Manager</h1>
+            <p>จัดการค่ามาตรฐานแยกตามลูกค้า/แบรนด์ (ขนาดจอ, FPS, กฎซับไทย, สีฟอนต์) สำหรับใช้งานและส่งต่อให้ทีม</p>
+          </div>
+        </header>
+
+        <div class="preset-cards" id="presets-list"></div>
+
+        <div class="card mt-20">
+          <div class="card-title">+ สร้าง Preset ลูกค้าใหม่</div>
+          <div class="grid-3">
+            <div>
+              <label class="field-label">Preset ID (อังกฤษ)</label>
+              <input type="text" id="new-p-id" class="input" placeholder="เช่น client-brand-a" />
+            </div>
+            <div>
+              <label class="field-label">ชื่อ Preset</label>
+              <input type="text" id="new-p-name" class="input" placeholder="เช่น แบรนด์ A (TikTok 9:16)" />
+            </div>
+            <div>
+              <label class="field-label">ขนาดจอ / FPS</label>
+              <select id="new-p-res" class="input">
+                <option value="1080x1920x30">1080×1920 • 30fps (9:16 Vertical)</option>
+                <option value="1080x1920x60">1080×1920 • 60fps (9:16 Vertical)</option>
+                <option value="1920x1080x30">1920×1080 • 30fps (16:9 YouTube)</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn-primary mt-12" id="btn-save-preset">💾 บันทึก Preset</button>
+        </div>
+      </section>
+
+      <!-- TAB 4: PREMIERE PRO PANEL -->
+      <section class="tab-panel" id="tab-premiere">
+        <header class="page-header">
+          <div>
+            <h1>Premiere Pro CEP Panel Extension</h1>
+            <p>ติดตั้งแผงควบคุม BriefCut Studio ฝังใน Adobe Premiere Pro เพื่อกดรันและ Import XML + SRT เข้าโปรเจกต์ได้ในคลิกเดียว</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="card-title">วิธีติดตั้งปลั๊กอินใน Premiere Pro (Windows)</div>
+          <ol class="steps-list">
+            <li>คัดลอกโฟลเดอร์ <code>premiere-panel</code> ไปวางที่ <code>C:\Program Files (x86)\Common Files\Adobe\CEP\extensions\com.briefcut.studio</code></li>
+            <li>เปิด <code>PlayerDebugMode = 1</code> ใน Windows Registry (CSXS.11 / CSXS.12) เพื่อให้ Premiere Pro โหลดปลั๊กอินได้</li>
+            <li>เปิด Adobe Premiere Pro → ไปที่เมนู <code>Window &gt; Extensions &gt; BriefCut Studio</code></li>
+            <li>กดรันงานและคลิก <b>Import XML + SRT</b> เข้าสู่ Timeline ได้ทันที!</li>
+          </ol>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

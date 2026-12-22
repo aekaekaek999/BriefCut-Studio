@@ -1,0 +1,219 @@
+import os
+import re
+import glob
+import shutil
+import subprocess
+from typing import Dict, Any, List, Callable
+
+from .presets import get_preset
+from .brief_parser import parse_brief_pdf, extract_drive_id
+from .vo_processor import detect_speech_bounds, probe_duration, transcribe_vo_files, write_srt
+from .bg_remover import batch_remove_backgrounds
+from .xml_builder import build_premiere_xml, detect_start_offset_sec
+
+
+def _natural_key(s: str):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", os.path.basename(s))]
+
+
+def run_full_pipeline(
+    project_dir: str,
+    preset_id: str,
+    brief_pdf_path: str = "",
+    drive_brief_url: str = "",
+    run_whisper_srt: bool = True,
+    run_bg_remove: bool = False,
+    log: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    preset = get_preset(preset_id)
+    fps = int(preset.get("fps", 30))
+    width = int(preset.get("width", 1080))
+    height = int(preset.get("height", 1920))
+
+    log(f"Starting BriefCut pipeline | Preset: {preset['name']} ({width}x{height} @ {fps}fps)")
+    os.makedirs(project_dir, exist_ok=True)
+    for folder in preset.get("folders", []):
+        os.makedirs(os.path.join(project_dir, folder), exist_ok=True)
+    log("1/6 Folder structure verified.")
+
+    # Optional: download brief PDF from Google Drive link if provided (pure Python, no CLI needed)
+    if drive_brief_url and not brief_pdf_path:
+        info = extract_drive_id(drive_brief_url)
+        if info and info["type"] == "file":
+            dest_pdf = os.path.join(project_dir, "00_Brief", "brief_downloaded.pdf")
+            log(f"Downloading brief PDF from Google Drive ({info['id']})...")
+            try:
+                import urllib.request
+                dl_url = f"https://drive.google.com/uc?export=download&id={info['id']}"
+                req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = resp.read()
+                if data[:4] == b"%PDF":
+                    with open(dest_pdf, "wb") as f:
+                        f.write(data)
+                    brief_pdf_path = dest_pdf
+                    log(f"Downloaded brief PDF successfully ({len(data)//1024} KB).")
+                else:
+                    log("Warning: Drive file is private or requires sign-in. Please download the PDF manually and put its path in 'ไฟล์บีฟ PDF ในเครื่อง'.")
+            except Exception as e:
+                log(f"Warning: Could not download from Drive ({e}). Continuing with local folder...")
+
+    # Parse Brief PDF if available
+    brief_data = None
+    if brief_pdf_path and os.path.exists(brief_pdf_path):
+        dest_brief = os.path.join(project_dir, "00_Brief", os.path.basename(brief_pdf_path))
+        if os.path.abspath(brief_pdf_path) != os.path.abspath(dest_brief):
+            shutil.copy2(brief_pdf_path, dest_brief)
+        brief_data = parse_brief_pdf(dest_brief)
+        log(f"2/6 Parsed brief PDF: {brief_data['page_count']} pages, {len(brief_data['drive_files'])} Drive file links.")
+    else:
+        log("2/6 No brief PDF provided — running in local folder auto-assembly mode.")
+
+    # Locate VO files
+    vo_dir = os.path.join(project_dir, "01_Voice_Over")
+    vo_candidates = []
+    for ext in ("*.wav", "*.mp3", "*.m4a", "*.aac"):
+        vo_candidates.extend(glob.glob(os.path.join(vo_dir, ext)))
+    if not vo_candidates:
+        for ext in ("*.wav", "*.mp3", "*.m4a"):
+            vo_candidates.extend(glob.glob(os.path.join(project_dir, ext)))
+    vo_candidates = sorted(set(vo_candidates), key=_natural_key)
+
+    if not vo_candidates:
+        raise RuntimeError(f"ไม่พบไฟล์เสียงพากย์ใน {vo_dir} กรุณาวางไฟล์เสียง (.wav/.mp3) ในโฟลเดอร์ 01_Voice_Over ก่อนรัน")
+
+    log(f"3/6 Found {len(vo_candidates)} voiceover clip(s). Detecting speech bounds...")
+    audio_clips = []
+    vo_for_whisper = []
+    cursor_f = 0
+    for idx, vp in enumerate(vo_candidates, 1):
+        if preset.get("trim_silence", True):
+            sin_s, sout_s, raw_dur = detect_speech_bounds(vp, noise_db=int(preset.get("silence_db", -35)))
+        else:
+            raw_dur = probe_duration(vp)
+            sin_s, sout_s = 0.0, raw_dur
+
+        in_f = int(round(sin_s * fps))
+        out_f = int(round(sout_s * fps))
+        dur_f = max(1, out_f - in_f)
+        start_f = cursor_f
+        end_f = cursor_f + dur_f
+        audio_clips.append({
+            "name": f"VO_{os.path.basename(vp)}",
+            "path": vp,
+            "start_f": start_f,
+            "end_f": end_f,
+            "src_in_f": in_f,
+            "src_out_f": out_f,
+            "file_dur_f": max(1, int(round(raw_dur * fps))),
+        })
+        vo_for_whisper.append({
+            "path": vp,
+            "timeline_start_s": start_f / fps,
+            "src_in_s": in_f / fps,
+            "src_out_s": out_f / fps,
+        })
+        cursor_f = end_f
+
+    # Generate Offline Thai SRT
+    proj_name = re.sub(r'[\\/:*?"<>|]+', "_", os.path.basename(os.path.normpath(project_dir))) or "BriefCut_Project"
+    srt_path = ""
+    if run_whisper_srt:
+        log("4/6 Transcribing VO offline with faster-whisper (Thai)...")
+        blocks = transcribe_vo_files(vo_for_whisper, preset.get("srt_rules", {}))
+        srt_path = os.path.join(project_dir, "03_Subtitles", f"{proj_name}.srt")
+        write_srt(blocks, srt_path)
+        log(f"Generated strict Thai SRT: {len(blocks)} blocks -> {os.path.basename(srt_path)}")
+    else:
+        log("4/6 Skipped SRT generation (disabled).")
+
+    # Scan footage & optionally remove light backgrounds
+    footage_dir = os.path.join(project_dir, "02_Footage")
+    all_visuals = []
+    for root_d, _, files in os.walk(footage_dir):
+        if "_originals_backup" in root_d or "originals_backup" in root_d:
+            continue
+        for fn in sorted(files, key=_natural_key):
+            if os.path.splitext(fn)[1].lower() in (".mp4", ".mov", ".png", ".jpg", ".jpeg", ".jfif"):
+                all_visuals.append(os.path.join(root_d, fn))
+
+    if run_bg_remove and all_visuals:
+        img_targets = [p for p in all_visuals if os.path.splitext(p)[1].lower() in (".png", ".jpg", ".jpeg")]
+        if img_targets:
+            log(f"5/6 Batch removing light backgrounds on {len(img_targets)} images...")
+            batch_remove_backgrounds(img_targets)
+    else:
+        log("5/6 Footage scan complete.")
+
+    # Map visuals to scenes across V1/V2
+    v1_clips = []
+    v2_clips = []
+    markers = []
+
+    for idx, ac in enumerate(audio_clips, 1):
+        sc_start = ac["start_f"]
+        sc_end = ac["end_f"]
+        # Find scene-matched visuals (in folder S{idx}_* or filename starting with S{idx})
+        sc_files = [
+            p for p in all_visuals
+            if re.search(rf"(?:^|[\\/])S\.?{idx}(?:_|\b)", os.path.relpath(p, footage_dir), re.IGNORECASE)
+        ]
+        if not sc_files and idx - 1 < len(all_visuals):
+            sc_files = [all_visuals[idx - 1]]
+
+        if sc_files:
+            primary = sc_files[0]
+            offset_s = detect_start_offset_sec(os.path.basename(primary))
+            v1_clips.append({
+                "name": f"S{idx}_{os.path.splitext(os.path.basename(primary))[0]}",
+                "path": primary,
+                "start_f": sc_start,
+                "end_f": sc_end,
+                "src_in_f": int(round(offset_s * fps)),
+            })
+            if len(sc_files) > 1:
+                step = max(1, (sc_end - sc_start) // (len(sc_files) - 1))
+                for oi, ov in enumerate(sc_files[1:]):
+                    os_f = sc_start + oi * step
+                    oe_f = sc_end if oi == len(sc_files) - 2 else min(sc_end, sc_start + (oi + 1) * step)
+                    if oe_f > os_f:
+                        v2_clips.append({
+                            "name": f"S{idx}_{os.path.splitext(os.path.basename(ov))[0]}",
+                            "path": ov,
+                            "start_f": os_f,
+                            "end_f": oe_f,
+                            "src_in_f": int(round(detect_start_offset_sec(os.path.basename(ov)) * fps)),
+                        })
+
+        comment = ""
+        if brief_data and idx < len(brief_data["pages"]):
+            comment = brief_data["pages"][idx].get("script", "")
+        markers.append({"frame": sc_start, "name": f"Scene {idx}", "comment": comment})
+
+    outro_f = int(round(float(preset.get("outro_seconds", 3.0)) * fps))
+    total_f = cursor_f + outro_f
+    if outro_f > 0:
+        markers.append({"frame": cursor_f, "name": "Outro", "comment": f"Outro ({preset.get('outro_seconds', 3.0)}s)"})
+
+    xml_path = os.path.join(project_dir, "05_Premiere_Project", f"{proj_name}.xml")
+    build_premiere_xml(
+        sequence_name=proj_name,
+        out_xml_path=xml_path,
+        width=width,
+        height=height,
+        fps=fps,
+        video_tracks=[v1_clips, v2_clips],
+        audio_clips=audio_clips,
+        markers=markers,
+        total_frames=total_f,
+    )
+    log(f"6/6 Premiere Pro XML ready -> {os.path.basename(xml_path)} ({total_f/fps:.2f}s)")
+
+    return {
+        "project_dir": project_dir,
+        "xml_path": xml_path,
+        "srt_path": srt_path,
+        "duration_seconds": round(total_f / fps, 2),
+        "scenes_count": len(audio_clips),
+        "visuals_count": len(all_visuals),
+    }
