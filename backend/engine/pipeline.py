@@ -21,14 +21,20 @@ def run_full_pipeline(
     preset_id: str,
     brief_pdf_path: str = "",
     drive_brief_url: str = "",
+    orientation: str = "auto",
     run_whisper_srt: bool = True,
-    run_bg_remove: bool = False,
+    run_bg_remove: bool = True,
     log: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
     preset = get_preset(preset_id)
     fps = int(preset.get("fps", 30))
-    width = int(preset.get("width", 1080))
-    height = int(preset.get("height", 1920))
+    if orientation == "vertical":
+        width, height = 1080, 1920
+    elif orientation == "horizontal":
+        width, height = 1920, 1080
+    else:
+        width = int(preset.get("width", 1080))
+        height = int(preset.get("height", 1920))
 
     log(f"Starting BriefCut pipeline | Preset: {preset['name']} ({width}x{height} @ {fps}fps)")
     os.makedirs(project_dir, exist_ok=True)
@@ -94,14 +100,18 @@ def run_full_pipeline(
                             data = resp.read()
                         if "text/html" in ct and len(data) < 200000:
                             continue
-                        # Extract filename from Content-Disposition
+                        # Extract filename from Content-Disposition (fix Thai UTF-8 mojibake)
                         fname = ""
-                        m_utf = re.search(r"filename\*=UTF-8''([^;\r\n]+)", cd)
+                        m_utf = re.search(r"filename\*=UTF-8''([^;\r\n]+)", cd, re.IGNORECASE)
                         m_std = re.search(r'filename="([^"]+)"', cd)
                         if m_utf:
-                            fname = urllib.parse.unquote(m_utf.group(1)).strip()
+                            fname = urllib.parse.unquote(m_utf.group(1), encoding="utf-8").strip()
                         elif m_std:
-                            fname = m_std.group(1).strip()
+                            raw_fn = m_std.group(1).strip()
+                            try:
+                                fname = raw_fn.encode("latin-1").decode("utf-8")
+                            except Exception:
+                                fname = raw_fn
                         else:
                             fname = fid
                         fname = re.sub(r'[\\/:*?"<>|]+', "_", fname).strip()

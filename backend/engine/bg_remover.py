@@ -13,10 +13,11 @@ def remove_light_background(
     sat_thresh: int = 30,
     feather: float = 1.0,
     backup_dir: str | None = None,
+    auto_detect_dark: bool = True,
 ) -> Dict[str, Any]:
     """
-    100% Offline background remover for white / light-gray checkerboard backgrounds.
-    Uses border BFS flood-fill + anti-aliased alpha feathering.
+    100% Offline background remover for BOTH white/checkerboard AND solid dark/black backgrounds.
+    Uses border sampling + BFS flood-fill + anti-aliased alpha feathering.
     """
     if backup_dir:
         os.makedirs(backup_dir, exist_ok=True)
@@ -33,7 +34,29 @@ def remove_light_background(
     minc = np.minimum(np.minimum(r, g), b)
     sat = maxc - minc
     lum = (r * 299 + g * 587 + b * 114) // 1000
-    is_bg_cand = (lum >= lum_thresh) & (sat <= sat_thresh)
+
+    # Sample border pixels to decide whether border is light or solid dark
+    border_lum = np.concatenate([lum[0, :], lum[h - 1, :], lum[:, 0], lum[:, w - 1]])
+    border_sat = np.concatenate([sat[0, :], sat[h - 1, :], sat[:, 0], sat[:, w - 1]])
+
+    light_ratio = float(np.mean((border_lum >= lum_thresh) & (border_sat <= sat_thresh)))
+    dark_ratio = float(np.mean((border_lum <= 40) & (border_sat <= 28))) if auto_detect_dark else 0.0
+
+    if light_ratio >= 0.45:
+        is_bg_cand = (lum >= lum_thresh) & (sat <= sat_thresh)
+        mode = "light"
+    elif dark_ratio >= 0.55:
+        is_bg_cand = (lum <= 42) & (sat <= 28)
+        mode = "dark"
+    else:
+        return {
+            "input": in_path,
+            "output": in_path,
+            "width": w,
+            "height": h,
+            "removed_percent": 0.0,
+            "skipped": True,
+        }
 
     visited = np.zeros((h, w), dtype=bool)
     q = deque()
@@ -76,6 +99,7 @@ def remove_light_background(
         "output": out_path,
         "width": w,
         "height": h,
+        "mode": mode,
         "removed_percent": round(float(visited.mean() * 100), 1),
     }
 

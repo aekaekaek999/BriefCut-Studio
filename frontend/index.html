@@ -72,14 +72,20 @@
             <label class="field-label">หรือระบุไฟล์บีฟ PDF ในเครื่อง (Offline)</label>
             <input type="text" id="inp-brief-pdf" class="input" placeholder="เช่น D:\...\00_Brief\brief.pdf" />
 
+            <label class="field-label">เลือกสัดส่วนคลิป (Orientation)</label>
+            <select id="inp-orientation" class="input">
+              <option value="vertical" selected>📱 แนวตั้ง 9:16 (1080×1920 — TikTok / Reels / Shorts)</option>
+              <option value="horizontal">🖥️ แนวนอน 16:9 (1920×1080 — YouTube)</option>
+            </select>
+
             <div class="toggle-row">
               <label class="toggle">
                 <input type="checkbox" id="chk-srt" checked />
                 <span>ถอดซับไทย .SRT ออฟไลน์ (faster-whisper)</span>
               </label>
               <label class="toggle">
-                <input type="checkbox" id="chk-bg" />
-                <span>ลบพื้นหลังขาวเป็น PNG อัตโนมัติ</span>
+                <input type="checkbox" id="chk-bg" checked />
+                <span>ลบพื้นหลังขาว/ดำเป็น PNG อัตโนมัติ (ข้ามภาพพื้นหลังจริง)</span>
               </label>
             </div>
 

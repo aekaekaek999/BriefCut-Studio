@@ -63,6 +63,7 @@ document.getElementById("btn-run-pipeline").addEventListener("click", async () =
   const projectDir = document.getElementById("inp-project-dir").value.trim();
   const driveUrl = document.getElementById("inp-drive-url").value.trim();
   const briefPdf = document.getElementById("inp-brief-pdf").value.trim();
+  const orientation = document.getElementById("inp-orientation").value;
   const runSrt = document.getElementById("chk-srt").checked;
   const runBg = document.getElementById("chk-bg").checked;
 
@@ -90,6 +91,7 @@ document.getElementById("btn-run-pipeline").addEventListener("click", async () =
       preset_id: ACTIVE_PRESET_ID,
       brief_pdf_path: briefPdf,
       drive_brief_url: driveUrl,
+      orientation: orientation,
       run_whisper_srt: runSrt,
       run_bg_remove: runBg,
     }),
@@ -118,6 +120,10 @@ document.getElementById("btn-run-pipeline").addEventListener("click", async () =
           <div><b>Duration:</b> ${job.result.duration_seconds}s (${job.result.scenes_count} scenes, ${job.result.visuals_count} visuals)</div>
           <button class="btn-primary mt-12" onclick="sendToPremiere()">🎬 ส่งเข้า Premiere Pro ทันที (Import XML + SRT)</button>
         `;
+        // Auto-import straight into Premiere Pro Timeline when running inside CEP Panel!
+        if (window.parent && window.parent !== window) {
+          sendToPremiere();
+        }
       }
     }
   }, 800);

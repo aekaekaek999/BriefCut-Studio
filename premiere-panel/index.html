@@ -124,8 +124,8 @@
       if (xmlPath) files.push(xmlPath);
       if (srtPath) files.push(srtPath);
       if (!files.length) return;
-      var payload = JSON.stringify(files).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-      runExtendScript("briefcutImportBatch('" + payload + "')");
+      var joined = files.join("|||").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+      runExtendScript("briefcutImportBatch('" + joined + "')");
     }
 
     window.addEventListener("message", function(ev) {

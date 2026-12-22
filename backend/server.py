@@ -32,8 +32,9 @@ class PipelineRequest(BaseModel):
     preset_id: str = "peace-por"
     brief_pdf_path: str = ""
     drive_brief_url: str = ""
+    orientation: str = "vertical"
     run_whisper_srt: bool = True
-    run_bg_remove: bool = False
+    run_bg_remove: bool = True
 
 
 class RemoveBgRequest(BaseModel):
@@ -123,6 +124,7 @@ def api_run_pipeline(req: PipelineRequest):
                 preset_id=req.preset_id,
                 brief_pdf_path=req.brief_pdf_path,
                 drive_brief_url=req.drive_brief_url,
+                orientation=req.orientation,
                 run_whisper_srt=req.run_whisper_srt,
                 run_bg_remove=req.run_bg_remove,
                 log=log_fn,
