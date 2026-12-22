@@ -43,15 +43,19 @@ def run_full_pipeline(
         os.makedirs(os.path.join(project_dir, folder), exist_ok=True)
     log("1/6 Folder structure verified.")
 
-    # Optional: download brief PDF from Google Drive link if provided (pure Python, no CLI needed)
+    # Optional: download brief PDF from Google Drive OR Google Docs link (pure Python, no CLI needed)
     if drive_brief_url and not brief_pdf_path:
         info = extract_drive_id(drive_brief_url)
-        if info and info["type"] == "file":
+        if info and info["type"] in ("file", "gdoc"):
             dest_pdf = os.path.join(project_dir, "00_Brief", "brief_downloaded.pdf")
-            log(f"Downloading brief PDF from Google Drive ({info['id']})...")
+            src_label = "Google Docs (export PDF)" if info["type"] == "gdoc" else "Google Drive"
+            log(f"Downloading brief PDF from {src_label} ({info['id']})...")
             try:
                 import urllib.request
-                dl_url = f"https://drive.google.com/uc?export=download&id={info['id']}"
+                if info["type"] == "gdoc":
+                    dl_url = f"https://docs.google.com/document/d/{info['id']}/export?format=pdf"
+                else:
+                    dl_url = f"https://drive.google.com/uc?export=download&id={info['id']}"
                 req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     data = resp.read()
@@ -61,9 +65,9 @@ def run_full_pipeline(
                     brief_pdf_path = dest_pdf
                     log(f"Downloaded brief PDF successfully ({len(data)//1024} KB).")
                 else:
-                    log("Warning: Drive file is private or requires sign-in. Please download the PDF manually and put its path in 'ไฟล์บีฟ PDF ในเครื่อง'.")
+                    log("Warning: File is private or requires sign-in. Please share as 'Anyone with the link' or download the PDF manually.")
             except Exception as e:
-                log(f"Warning: Could not download from Drive ({e}). Continuing with local folder...")
+                log(f"Warning: Could not download brief ({e}). Continuing with local folder...")
 
     # Parse Brief PDF if available
     brief_data = None

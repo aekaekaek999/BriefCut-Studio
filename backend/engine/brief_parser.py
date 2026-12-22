@@ -5,10 +5,16 @@ from pypdf import PdfReader
 
 DRIVE_FILE_RE = re.compile(r"drive\.google\.com/file/d/([A-Za-z0-9_-]+)")
 DRIVE_FOLDER_RE = re.compile(r"drive\.google\.com/drive/folders/([A-Za-z0-9_-]+)")
+GDOC_RE = re.compile(r"docs\.google\.com/document/d/([A-Za-z0-9_-]+)")
 SCENE_RE = re.compile(r"(Scene\s*\d+(?:\s*\([^)]+\))?|Outro)", re.IGNORECASE)
 
 
 def extract_drive_id(url: str) -> Dict[str, str] | None:
+    if "tiktok.com" in url.lower():
+        return None
+    m_gdoc = GDOC_RE.search(url)
+    if m_gdoc:
+        return {"type": "gdoc", "id": m_gdoc.group(1), "url": url}
     m_folder = DRIVE_FOLDER_RE.search(url)
     if m_folder:
         return {"type": "folder", "id": m_folder.group(1), "url": url}
