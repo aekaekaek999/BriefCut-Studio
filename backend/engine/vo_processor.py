@@ -26,6 +26,17 @@ def probe_duration(path: str) -> float:
     return float(out) if out else 0.0
 
 
+def has_audio_stream(path: str) -> bool:
+    try:
+        out = subprocess.check_output(
+            ["ffprobe", "-v", "quiet", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "default=noprint_wrappers=1:nokey=1", path],
+            text=True,
+        ).strip()
+        return bool(out)
+    except Exception:
+        return False
+
+
 def detect_speech_bounds(wav_path: str, noise_db: int = -35, pad_s: float = 0.08) -> Tuple[float, float, float]:
     """Use ffmpeg silencedetect to find clean non-destructive in/out trim points."""
     dur = probe_duration(wav_path)

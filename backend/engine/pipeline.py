@@ -7,7 +7,7 @@ from typing import Dict, Any, List, Callable
 
 from .presets import get_preset
 from .brief_parser import parse_brief_pdf, extract_drive_id
-from .vo_processor import detect_speech_bounds, probe_duration, transcribe_vo_files, write_srt
+from .vo_processor import detect_speech_bounds, probe_duration, has_audio_stream, transcribe_vo_files, write_srt
 from .bg_remover import batch_remove_backgrounds
 from .xml_builder import build_premiere_xml, detect_start_offset_sec
 
@@ -210,7 +210,7 @@ def run_full_pipeline(
                 }
                 a1_vo_clips.append(c)
                 place_on_free_audio_track(c, min_track=0)
-            elif keep_footage_audio:
+            elif keep_footage_audio and has_audio_stream(vp):
                 place_on_free_audio_track({
                     "name": f"AUD_{os.path.basename(vp)}",
                     "path": vp,
@@ -243,18 +243,19 @@ def run_full_pipeline(
             })
             cursor_f += dur_f
 
-    # Generate Offline Thai SRT
+    # Generate Offline Thai SRT (and keep blocks for phrase-to-timestamp matching!)
     proj_name = re.sub(r'[\\/:*?"<>|]+', "_", os.path.basename(os.path.normpath(project_dir))) or "BriefCut_Project"
     srt_path = ""
+    srt_blocks: List[Dict[str, Any]] = []
     whisper_inputs = [v for v in vo_for_whisper if v.get("path")]
     if run_whisper_srt and whisper_inputs:
         log("4/6 Transcribing VO offline with faster-whisper (Thai)...")
         try:
-            blocks = transcribe_vo_files(whisper_inputs, preset.get("srt_rules", {}))
-            if blocks:
+            srt_blocks = transcribe_vo_files(whisper_inputs, preset.get("srt_rules", {}))
+            if srt_blocks:
                 srt_path = os.path.join(project_dir, "03_Subtitles", f"{proj_name}.srt")
-                write_srt(blocks, srt_path)
-                log(f"Generated strict Thai SRT: {len(blocks)} blocks -> {os.path.basename(srt_path)}")
+                write_srt(srt_blocks, srt_path)
+                log(f"Generated strict Thai SRT: {len(srt_blocks)} blocks -> {os.path.basename(srt_path)}")
             else:
                 log("4/6 No speech detected in clips — skipped SRT.")
         except Exception as e:
@@ -312,30 +313,43 @@ def run_full_pipeline(
         if not sc_files and idx - 1 < len(all_visuals):
             sc_files = [all_visuals[idx - 1]]
 
-        # Place each visual on its own clean layer (V1 = primary, V2+ = overlays, zero collision!)
+        # Place each visual on its own clean layer, syncing overlay start to matching SRT phrase when possible!
         for layer_idx, fp in enumerate(sc_files):
+            stem = os.path.splitext(os.path.basename(fp))[0]
             offset_s = detect_start_offset_sec(os.path.basename(fp))
             is_vid = os.path.splitext(fp)[1].lower() in (".mp4", ".mov")
             p_dur_f = int(round((probe_duration(fp) or 10.0) * fps)) if is_vid else fps * 300
             src_in_f = min(int(round(offset_s * fps)), max(0, p_dur_f - 1))
-            clip_end_f = min(sc_end, sc_start + max(1, p_dur_f - src_in_f)) if is_vid else sc_end
-            if clip_end_f > sc_start:
+
+            # Phrase-level sync: if overlay filename keyword appears in this scene's SRT blocks, start there!
+            clip_start_f = sc_start
+            if layer_idx > 0 and srt_blocks:
+                kw = re.sub(r"^(?:S\.?\d+_|ฟุต|ภาพ|พื้นหลัง)", "", stem).strip()
+                if len(kw) >= 3:
+                    for b in srt_blocks:
+                        b_sf = int(round(b["start_s"] * fps))
+                        if sc_start <= b_sf < sc_end and (kw[:4] in b["text"] or b["text"] in kw):
+                            clip_start_f = b_sf
+                            break
+
+            clip_end_f = min(sc_end, clip_start_f + max(1, p_dur_f - src_in_f)) if is_vid else sc_end
+            if clip_end_f > clip_start_f:
                 place_on_free_track({
-                    "name": f"S{idx}_{os.path.splitext(os.path.basename(fp))[0]}",
+                    "name": f"S{idx}_{stem}",
                     "path": fp,
-                    "start_f": sc_start,
+                    "start_f": clip_start_f,
                     "end_f": clip_end_f,
                     "src_in_f": src_in_f,
                     "file_dur_f": p_dur_f,
                 }, min_track=layer_idx)
-                if is_vid and keep_footage_audio and fp not in vo_candidates:
+                if is_vid and keep_footage_audio and fp not in vo_candidates and has_audio_stream(fp):
                     place_on_free_audio_track({
-                        "name": f"AUD_S{idx}_{os.path.splitext(os.path.basename(fp))[0]}",
+                        "name": f"AUD_S{idx}_{stem}",
                         "path": fp,
-                        "start_f": sc_start,
+                        "start_f": clip_start_f,
                         "end_f": clip_end_f,
                         "src_in_f": src_in_f,
-                        "src_out_f": src_in_f + (clip_end_f - sc_start),
+                        "src_out_f": src_in_f + (clip_end_f - clip_start_f),
                         "file_dur_f": p_dur_f,
                     }, min_track=1)
 

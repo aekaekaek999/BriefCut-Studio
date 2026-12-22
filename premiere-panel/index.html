@@ -127,38 +127,44 @@
         showToast("ไม่พบ Adobe CEP Bridge (กรุณาเปิดจากใน Premiere Pro)");
         return;
       }
-      var files = [];
-      if (xmlPath) files.push(encodeURIComponent(xmlPath));
-      if (srtPath) files.push(encodeURIComponent(srtPath));
-      if (!files.length) return;
+      var encXml = xmlPath ? encodeURIComponent(xmlPath) : "";
+      var encSrt = srtPath ? encodeURIComponent(srtPath) : "";
+      if (!encXml && !encSrt) return;
 
-      // Self-contained inline ExtendScript using encodeURIComponent/decodeURIComponent (100% Thai-safe!)
-      var encodedJoined = files.join("|||");
+      // Self-contained inline ExtendScript: import XML -> open sequence -> import SRT -> createCaptionTrack!
       var script =
         '(function(){' +
         'if(!app.project) return "ERROR: No active project";' +
-        'var raw = "' + encodedJoined + '".split("|||");' +
-        'var paths = [];' +
-        'for(var i=0;i<raw.length;i++){ if(raw[i]) paths.push(decodeURIComponent(raw[i])); }' +
+        'var xmlP = "' + encXml + '" ? decodeURIComponent("' + encXml + '") : "";' +
+        'var srtP = "' + encSrt + '" ? decodeURIComponent("' + encSrt + '") : "";' +
         'var before = app.project.sequences.numSequences;' +
-        'var ok = app.project.importFiles(paths, true, app.project.rootItem, false);' +
-        'var opened = "";' +
+        'var msg = "";' +
+        'if(xmlP){ app.project.importFiles([xmlP], true, app.project.rootItem, false); msg += "✅ นำเข้า XML"; }' +
+        '$.sleep(400);' +
         'var seq = null;' +
         'if(app.project.sequences.numSequences > before){' +
         '  seq = app.project.sequences[app.project.sequences.numSequences - 1];' +
-        '  if(seq && seq.sequenceID){ app.project.openSequence(seq.sequenceID); opened = " + เปิด Timeline: " + seq.name; }' +
+        '  if(seq && seq.sequenceID){ app.project.openSequence(seq.sequenceID); msg += " + เปิด Timeline"; }' +
         '}' +
         'if(!seq) seq = app.project.activeSequence;' +
-        'if(seq && seq.createCaptionTrack){' +
-        '  var root = app.project.rootItem;' +
-        '  for(var k=root.children.numItems-1; k>=0; k--){' +
-        '    var it = root.children[k];' +
-        '    if(it && it.name && it.name.toLowerCase().indexOf(".srt") !== -1){' +
-        '      seq.createCaptionTrack(it, 0); opened += " + วางซับ .SRT บน Caption Track แล้ว"; break;' +
+        'if(srtP){' +
+        '  app.project.importFiles([srtP], true, app.project.rootItem, false);' +
+        '  $.sleep(400);' +
+        '  function findSrt(bin){' +
+        '    for(var k=bin.children.numItems-1; k>=0; k--){' +
+        '      var it = bin.children[k];' +
+        '      if(it.type === ProjectItemType.BIN){ var f = findSrt(it); if(f) return f; }' +
+        '      else if(it.name && it.name.toLowerCase().indexOf(".srt") !== -1){ return it; }' +
         '    }' +
+        '    return null;' +
         '  }' +
+        '  var srtItem = findSrt(app.project.rootItem);' +
+        '  if(seq && srtItem && seq.createCaptionTrack){' +
+        '    seq.createCaptionTrack(srtItem, 0);' +
+        '    msg += " + วางซับ .SRT บน Caption Track แล้ว";' +
+        '  } else if(srtItem){ msg += " + นำเข้า .SRT แล้ว"; }' +
         '}' +
-        'return (ok ? "✅ นำเข้าสำเร็จ " + paths.length + " ไฟล์" : "⚠️ Import เสร็จสิ้น") + opened;' +
+        'return msg || "✅ เสร็จสิ้น";' +
         '})();';
 
       showToast("⏳ กำลังส่ง XML + SRT เข้า Premiere Pro...");
