@@ -9,6 +9,7 @@
     .topbar b { font-size: 12px; color: #c5ccff; }
     .btn { background: linear-gradient(135deg,#6c7bff,#9b5cff); border: none; color: #fff; padding: 5px 10px; border-radius: 7px; font-size: 11px; font-weight: 600; cursor: pointer; }
     .btn-ghost { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: #eef1f7; padding: 5px 10px; border-radius: 7px; font-size: 11px; cursor: pointer; }
+    .toast { position: fixed; bottom: 14px; right: 14px; background: #181d2a; border: 1px solid #6c7bff; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 12px; display: none; z-index: 999; max-width: 340px; }
     iframe { flex: 1; border: none; width: 100%; display: none; }
     .offline-screen { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; gap: 12px; }
     .offline-card { background: #121620; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 24px; max-width: 340px; }
@@ -34,13 +35,21 @@
   </div>
 
   <iframe id="app-frame"></iframe>
+  <div class="toast" id="toast"></div>
 
   <script>
     var frame = document.getElementById("app-frame");
     var offlineBox = document.getElementById("offline-box");
     var statusTitle = document.getElementById("status-title");
     var statusDesc = document.getElementById("status-desc");
+    var toastEl = document.getElementById("toast");
     var startedOnce = false;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.display = "block";
+      setTimeout(function() { toastEl.style.display = "none"; }, 4500);
+    }
 
     function startEngineSilently() {
       try {
@@ -113,19 +122,38 @@
         });
     }
 
-    function runExtendScript(code) {
-      if (window.__adobe_cep__) {
-        window.__adobe_cep__.evalScript(code);
-      }
-    }
-
     function importFilesToPremiere(xmlPath, srtPath) {
+      if (!window.__adobe_cep__) {
+        showToast("ไม่พบ Adobe CEP Bridge (กรุณาเปิดจากใน Premiere Pro)");
+        return;
+      }
       var files = [];
-      if (xmlPath) files.push(xmlPath);
-      if (srtPath) files.push(srtPath);
+      if (xmlPath) files.push(encodeURIComponent(xmlPath));
+      if (srtPath) files.push(encodeURIComponent(srtPath));
       if (!files.length) return;
-      var joined = files.join("|||").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-      runExtendScript("briefcutImportBatch('" + joined + "')");
+
+      // Self-contained inline ExtendScript using encodeURIComponent/decodeURIComponent (100% Thai-safe!)
+      var encodedJoined = files.join("|||");
+      var script =
+        '(function(){' +
+        'if(!app.project) return "ERROR: No active project";' +
+        'var raw = "' + encodedJoined + '".split("|||");' +
+        'var paths = [];' +
+        'for(var i=0;i<raw.length;i++){ if(raw[i]) paths.push(decodeURIComponent(raw[i])); }' +
+        'var before = app.project.sequences.numSequences;' +
+        'var ok = app.project.importFiles(paths, true, app.project.rootItem, false);' +
+        'var opened = "";' +
+        'if(app.project.sequences.numSequences > before){' +
+        '  var seq = app.project.sequences[app.project.sequences.numSequences - 1];' +
+        '  if(seq && seq.sequenceID){ app.project.openSequence(seq.sequenceID); opened = " + เปิด Timeline: " + seq.name; }' +
+        '}' +
+        'return (ok ? "✅ นำเข้าสำเร็จ " + paths.length + " ไฟล์" : "⚠️ Import เสร็จสิ้น") + opened;' +
+        '})();';
+
+      showToast("⏳ กำลังส่ง XML + SRT เข้า Premiere Pro...");
+      window.__adobe_cep__.evalScript(script, function(res) {
+        showToast(res || "✅ ส่งเข้า Premiere Pro แล้ว");
+      });
     }
 
     window.addEventListener("message", function(ev) {
