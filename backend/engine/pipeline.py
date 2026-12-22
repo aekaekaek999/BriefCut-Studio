@@ -315,11 +315,23 @@ def run_full_pipeline(
         for v in vo_for_whisper
     ]
 
+    # Compute full span (start_f -> end_f) for each scene_num across multi-take speaker clips
+    scene_spans: Dict[int, Dict[str, int]] = {}
+    for idx, ac in enumerate(scene_slots, 1):
+        sn = ac.get("scene_num", idx)
+        if sn not in scene_spans:
+            scene_spans[sn] = {"start_f": ac["start_f"], "end_f": ac["end_f"]}
+        else:
+            scene_spans[sn]["start_f"] = min(scene_spans[sn]["start_f"], ac["start_f"])
+            scene_spans[sn]["end_f"] = max(scene_spans[sn]["end_f"], ac["end_f"])
+
     placed_scene_overlays = set()
     for idx, ac in enumerate(scene_slots, 1):
         sc_start = ac["start_f"]
         sc_end = ac["end_f"]
         sc_num = ac.get("scene_num", idx)
+        full_sc_start = scene_spans[sc_num]["start_f"]
+        full_sc_end = scene_spans[sc_num]["end_f"]
 
         # 1. If this slot is a Speaker A-Roll video, place it cleanly on V1 synced 1:1 with A1!
         start_overlay_track = 0
@@ -334,14 +346,14 @@ def run_full_pipeline(
             }, min_track=0)
             start_overlay_track = 1
 
-        # 2. Find B-roll / overlay files belonging to Scene sc_num (excluding speaker A-roll already on V1)
+        # 2. Find B-roll / overlay files belonging to Scene sc_num (stretch across full scene span!)
         sc_files = [
             p for p in all_visuals
             if p not in vo_candidates
             and re.search(rf"(?:^|[\\/])S\.?{sc_num}(?:_|\b|[\\/])", os.path.relpath(p, footage_dir), re.IGNORECASE)
         ]
         if sc_num in placed_scene_overlays:
-            sc_files = []  # Don't duplicate overlays across multiple takes of the same scene
+            sc_files = []
         elif sc_files:
             placed_scene_overlays.add(sc_num)
 
@@ -353,17 +365,17 @@ def run_full_pipeline(
             p_dur_f = int(round((probe_duration(fp) or 10.0) * fps)) if is_vid else fps * 300
             src_in_f = min(int(round(offset_s * fps)), max(0, p_dur_f - 1))
 
-            clip_start_f = sc_start
+            clip_start_f = full_sc_start
             if srt_blocks:
                 kw = re.sub(r"^(?:S\.?\d+_|ฟุต|ภาพ|พื้นหลัง)", "", stem).strip()
                 if len(kw) >= 3:
                     for b in srt_blocks:
                         b_sf = int(round(b["start_s"] * fps))
-                        if sc_start <= b_sf < sc_end and (kw[:4] in b["text"] or b["text"] in kw):
+                        if full_sc_start <= b_sf < full_sc_end and (kw[:4] in b["text"] or b["text"] in kw):
                             clip_start_f = b_sf
                             break
 
-            clip_end_f = min(sc_end, clip_start_f + max(1, p_dur_f - src_in_f)) if is_vid else sc_end
+            clip_end_f = min(full_sc_end, clip_start_f + max(1, p_dur_f - src_in_f)) if is_vid else full_sc_end
             if clip_end_f > clip_start_f:
                 place_on_free_track({
                     "name": f"S{sc_num}_{stem}",

@@ -67,7 +67,8 @@ def detect_speech_bounds(wav_path: str, noise_db: int = -35, pad_s: float = 0.08
 
 
 def apply_thai_srt_rules(text: str, rules: Dict[str, Any]) -> str:
-    t = text.strip()
+    from .brief_parser import normalize_thai_pdf_text
+    t = normalize_thai_pdf_text(text).strip()
     # Remove any markdown, bullets, leading symbols, quotes
     t = re.sub(r"^[-*•#>]+\s*", "", t)
     t = re.sub(r"[*_`~]", "", t)
