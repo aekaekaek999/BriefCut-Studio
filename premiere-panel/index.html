@@ -18,18 +18,18 @@
 </head>
 <body>
   <div class="topbar">
-    <b>⚡ BriefCut Studio (100% Free Offline)</b>
+    <b>⚡ BriefCut Studio (All-in-One)</b>
     <div style="display:flex;gap:6px;">
-      <button class="btn-ghost" onclick="checkEngine()">🔄 รีเฟรช</button>
+      <button class="btn-ghost" onclick="bootAndConnect()">🔄 รีเฟรช</button>
       <button class="btn" onclick="manualImport()">+ Import XML / SRT</button>
     </div>
   </div>
 
   <div class="offline-screen" id="offline-box">
     <div class="offline-card">
-      <h3>กำลังเชื่อมต่อ BriefCut Engine...</h3>
-      <p>กรุณาดับเบิลคลิกเปิดไฟล์ <b>Launch_BriefCut.bat</b> ทิ้งไว้เบื้องหลัง แล้วกดปุ่มด้านล่างเพื่อโหลดหน้าจอทำงานทั้งหมดครับ</p>
-      <button class="btn" onclick="checkEngine()">🔄 เชื่อมต่อใหม่ (Connect)</button>
+      <h3 id="status-title">⚡ กำลังเปิดระบบ BriefCut Studio...</h3>
+      <p id="status-desc">ระบบกำลังสตาร์ทเอนจินให้อัตโนมัติแบบเงียบ ๆ (ไม่ต้องเปิดหน้าต่างอื่นเพิ่ม)</p>
+      <button class="btn" onclick="bootAndConnect()">🔄 ลองใหม่อีกครั้ง</button>
     </div>
   </div>
 
@@ -38,18 +38,78 @@
   <script>
     var frame = document.getElementById("app-frame");
     var offlineBox = document.getElementById("offline-box");
+    var statusTitle = document.getElementById("status-title");
+    var statusDesc = document.getElementById("status-desc");
+    var startedOnce = false;
 
-    function checkEngine() {
-      fetch("http://127.0.0.1:8765/api/health")
-        .then(function(r) { return r.ok ? r.json() : Promise.reject(); })
+    function startEngineSilently() {
+      try {
+        if (typeof require === "undefined") return false;
+        var fs = require("fs");
+        var path = require("path");
+        var cp = require("child_process");
+
+        var cfgFile = path.join(__dirname, "engine_path.json");
+        if (!fs.existsSync(cfgFile)) return false;
+        var cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
+        var pyCmd = cfg.python || "python";
+        var backendDir = path.join(cfg.app_dir, "backend");
+        if (!fs.existsSync(path.join(backendDir, "server.py"))) return false;
+
+        var child = cp.spawn(pyCmd, ["server.py"], {
+          cwd: backendDir,
+          detached: true,
+          windowsHide: true,
+          stdio: "ignore"
+        });
+        child.unref();
+        return true;
+      } catch (e) {
+        statusDesc.textContent = "ไม่สามารถสตาร์ทอัตโนมัติได้: " + e.message;
+        return false;
+      }
+    }
+
+    function pingHealth() {
+      return fetch("http://127.0.0.1:8765/api/health").then(function(r) {
+        if (!r.ok) throw new Error("not ok");
+        return r.json();
+      });
+    }
+
+    function bootAndConnect() {
+      pingHealth()
         .then(function() {
           offlineBox.style.display = "none";
           frame.style.display = "block";
-          frame.src = "http://127.0.0.1:8765/";
+          if (!frame.src) frame.src = "http://127.0.0.1:8765/";
         })
         .catch(function() {
           offlineBox.style.display = "flex";
           frame.style.display = "none";
+          if (!startedOnce) {
+            startedOnce = true;
+            statusTitle.textContent = "⚡ กำลังเปิดเอนจินอัตโนมัติ...";
+            var ok = startEngineSilently();
+            if (ok) {
+              var tries = 0;
+              var timer = setInterval(function() {
+                tries++;
+                pingHealth().then(function() {
+                  clearInterval(timer);
+                  offlineBox.style.display = "none";
+                  frame.style.display = "block";
+                  frame.src = "http://127.0.0.1:8765/";
+                }).catch(function() {
+                  if (tries >= 12) {
+                    clearInterval(timer);
+                    statusTitle.textContent = "เชื่อมต่อเอนจินไม่สำเร็จ";
+                    statusDesc.textContent = "กรุณารัน SETUP_ALL_IN_ONE.bat อีกครั้ง หรือกดปุ่มลองใหม่";
+                  }
+                });
+              }, 700);
+            }
+          }
         });
     }
 
@@ -79,7 +139,7 @@
       if (p) importFilesToPremiere(p.replace(/^"|"$/g, ""), "");
     }
 
-    checkEngine();
+    bootAndConnect();
   </script>
 </body>
 </html>

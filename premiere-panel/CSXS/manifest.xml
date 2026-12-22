@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.briefcut.studio" ExtensionBundleVersion="1.0.0" ExtensionBundleName="BriefCut Studio">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.briefcut.studio" ExtensionBundleVersion="1.1.0" ExtensionBundleName="BriefCut Studio">
   <ExtensionList>
-    <Extension Id="com.briefcut.studio.panel" Version="1.0.0" />
+    <Extension Id="com.briefcut.studio.panel" Version="1.1.0" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -20,6 +20,10 @@
         <Resources>
           <MainPath>./index.html</MainPath>
           <ScriptPath>./jsx/hostscript.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
         </Resources>
         <Lifecycle>
           <AutoVisible>true</AutoVisible>
@@ -29,8 +33,8 @@
           <Menu>BriefCut Studio</Menu>
           <Geometry>
             <Size>
-              <Height>720</Height>
-              <Width>420</Width>
+              <Height>760</Height>
+              <Width>460</Width>
             </Size>
           </Geometry>
         </UI>

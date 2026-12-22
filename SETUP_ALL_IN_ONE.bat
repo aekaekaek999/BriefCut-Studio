@@ -52,6 +52,9 @@ set "DST=%APPDATA%\Adobe\CEP\extensions\com.briefcut.studio"
 if not exist "%DST%" mkdir "%DST%"
 xcopy /E /Y /I "%~dp0premiere-panel\*" "%DST%\" >nul
 
+:: Save app_dir and python path so Premiere Pro Panel auto-starts engine silently!
+"%PY_CMD%" -c "import json, os, sys; p=os.path.join(os.environ['APPDATA'],'Adobe','CEP','extensions','com.briefcut.studio','engine_path.json'); json.dump({'app_dir': r'%~dp0'.rstrip('\\'), 'python': sys.executable}, open(p,'w',encoding='utf-8'), ensure_ascii=False, indent=2)"
+
 reg add "HKCU\Software\Adobe\CSXS.11" /v PlayerDebugMode /t REG_SZ /d 1 /f >nul
 reg add "HKCU\Software\Adobe\CSXS.12" /v PlayerDebugMode /t REG_SZ /d 1 /f >nul
 
@@ -60,8 +63,8 @@ echo ============================================================
 echo   [DONE] BriefCut Studio installed successfully!
 echo ============================================================
 echo   How to use:
-echo     1. Double-click Launch_BriefCut.bat
-echo     2. Open Adobe Premiere Pro
-echo     3. Menu: Window ^> Extensions ^> BriefCut Studio
+echo     Just open Adobe Premiere Pro!
+echo     Menu: Window ^> Extensions ^> BriefCut Studio
+echo     (No need to open any other window or .bat file!)
 echo ============================================================
 pause
