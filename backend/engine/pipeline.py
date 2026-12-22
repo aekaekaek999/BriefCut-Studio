@@ -141,8 +141,9 @@ def run_full_pipeline(
     else:
         log("2/6 No brief PDF provided — running in local folder auto-assembly mode.")
 
-    # Locate VO files
+    # Locate VO files (audio-only first; fallback to video clips with audio or visual-only scenes)
     vo_dir = os.path.join(project_dir, "01_Voice_Over")
+    footage_dir = os.path.join(project_dir, "02_Footage")
     vo_candidates = []
     for ext in ("*.wav", "*.mp3", "*.m4a", "*.aac"):
         vo_candidates.extend(glob.glob(os.path.join(vo_dir, ext)))
@@ -151,53 +152,87 @@ def run_full_pipeline(
             vo_candidates.extend(glob.glob(os.path.join(project_dir, ext)))
     vo_candidates = sorted(set(vo_candidates), key=_natural_key)
 
+    # Fallback: check for talking-head / speaker .mp4/.mov clips in 02_Footage
     if not vo_candidates:
-        raise RuntimeError(f"ไม่พบไฟล์เสียงพากย์ใน {vo_dir} กรุณาวางไฟล์เสียง (.wav/.mp3) ในโฟลเดอร์ 01_Voice_Over ก่อนรัน")
+        for root_d, _, files in os.walk(footage_dir):
+            if "_originals_backup" in root_d or "originals_backup" in root_d:
+                continue
+            for fn in sorted(files, key=_natural_key):
+                if os.path.splitext(fn)[1].lower() in (".mp4", ".mov"):
+                    vo_candidates.append(os.path.join(root_d, fn))
+        if vo_candidates:
+            log(f"3/6 No separate .wav VO found — using {len(vo_candidates)} video clip(s) as timeline timing.")
 
-    log(f"3/6 Found {len(vo_candidates)} voiceover clip(s). Detecting speech bounds...")
     audio_clips = []
     vo_for_whisper = []
     cursor_f = 0
-    for idx, vp in enumerate(vo_candidates, 1):
-        if preset.get("trim_silence", True):
-            sin_s, sout_s, raw_dur = detect_speech_bounds(vp, noise_db=int(preset.get("silence_db", -35)))
-        else:
-            raw_dur = probe_duration(vp)
-            sin_s, sout_s = 0.0, raw_dur
 
-        in_f = int(round(sin_s * fps))
-        out_f = int(round(sout_s * fps))
-        dur_f = max(1, out_f - in_f)
-        start_f = cursor_f
-        end_f = cursor_f + dur_f
-        audio_clips.append({
-            "name": f"VO_{os.path.basename(vp)}",
-            "path": vp,
-            "start_f": start_f,
-            "end_f": end_f,
-            "src_in_f": in_f,
-            "src_out_f": out_f,
-            "file_dur_f": max(1, int(round(raw_dur * fps))),
-        })
-        vo_for_whisper.append({
-            "path": vp,
-            "timeline_start_s": start_f / fps,
-            "src_in_s": in_f / fps,
-            "src_out_s": out_f / fps,
-        })
-        cursor_f = end_f
+    if vo_candidates:
+        log(f"3/6 Found {len(vo_candidates)} voice/video clip(s). Detecting speech bounds...")
+        for idx, vp in enumerate(vo_candidates, 1):
+            is_audio_only = os.path.splitext(vp)[1].lower() in (".wav", ".mp3", ".m4a", ".aac")
+            if is_audio_only and preset.get("trim_silence", True):
+                sin_s, sout_s, raw_dur = detect_speech_bounds(vp, noise_db=int(preset.get("silence_db", -35)))
+            else:
+                raw_dur = probe_duration(vp) or 4.0
+                sin_s, sout_s = 0.0, raw_dur
+
+            in_f = int(round(sin_s * fps))
+            out_f = int(round(sout_s * fps))
+            dur_f = max(1, out_f - in_f)
+            start_f = cursor_f
+            end_f = cursor_f + dur_f
+            if is_audio_only:
+                audio_clips.append({
+                    "name": f"VO_{os.path.basename(vp)}",
+                    "path": vp,
+                    "start_f": start_f,
+                    "end_f": end_f,
+                    "src_in_f": in_f,
+                    "src_out_f": out_f,
+                    "file_dur_f": max(1, int(round(raw_dur * fps))),
+                })
+            vo_for_whisper.append({
+                "path": vp,
+                "timeline_start_s": start_f / fps,
+                "src_in_s": in_f / fps,
+                "src_out_s": out_f / fps,
+            })
+            cursor_f = end_f
+    else:
+        # Pure visual/image brief without audio — create 4.0s per scene from brief pages
+        num_scenes = max(1, (brief_data["page_count"] - 1) if brief_data else 5)
+        log(f"3/6 No audio/video VO found — creating {num_scenes} visual scenes (4.0s each).")
+        for idx in range(1, num_scenes + 1):
+            dur_f = int(round(4.0 * fps))
+            vo_for_whisper.append({
+                "path": "",
+                "timeline_start_s": cursor_f / fps,
+                "src_in_s": 0.0,
+                "src_out_s": 4.0,
+                "start_f": cursor_f,
+                "end_f": cursor_f + dur_f,
+            })
+            cursor_f += dur_f
 
     # Generate Offline Thai SRT
     proj_name = re.sub(r'[\\/:*?"<>|]+', "_", os.path.basename(os.path.normpath(project_dir))) or "BriefCut_Project"
     srt_path = ""
-    if run_whisper_srt:
+    whisper_inputs = [v for v in vo_for_whisper if v.get("path")]
+    if run_whisper_srt and whisper_inputs:
         log("4/6 Transcribing VO offline with faster-whisper (Thai)...")
-        blocks = transcribe_vo_files(vo_for_whisper, preset.get("srt_rules", {}))
-        srt_path = os.path.join(project_dir, "03_Subtitles", f"{proj_name}.srt")
-        write_srt(blocks, srt_path)
-        log(f"Generated strict Thai SRT: {len(blocks)} blocks -> {os.path.basename(srt_path)}")
+        try:
+            blocks = transcribe_vo_files(whisper_inputs, preset.get("srt_rules", {}))
+            if blocks:
+                srt_path = os.path.join(project_dir, "03_Subtitles", f"{proj_name}.srt")
+                write_srt(blocks, srt_path)
+                log(f"Generated strict Thai SRT: {len(blocks)} blocks -> {os.path.basename(srt_path)}")
+            else:
+                log("4/6 No speech detected in clips — skipped SRT.")
+        except Exception as e:
+            log(f"4/6 SRT skipped ({e})")
     else:
-        log("4/6 Skipped SRT generation (disabled).")
+        log("4/6 Skipped SRT generation (no audio or disabled).")
 
     # Scan footage & optionally remove light backgrounds
     footage_dir = os.path.join(project_dir, "02_Footage")
@@ -222,7 +257,15 @@ def run_full_pipeline(
     v2_clips = []
     markers = []
 
-    for idx, ac in enumerate(audio_clips, 1):
+    scene_slots = audio_clips if audio_clips else [
+        {
+            "start_f": int(round(v["timeline_start_s"] * fps)),
+            "end_f": int(round((v["timeline_start_s"] + max(0.5, v["src_out_s"] - v["src_in_s"])) * fps)),
+        }
+        for v in vo_for_whisper
+    ]
+
+    for idx, ac in enumerate(scene_slots, 1):
         sc_start = ac["start_f"]
         sc_end = ac["end_f"]
         # Find scene-matched visuals (in folder S{idx}_* or filename starting with S{idx})
