@@ -35,6 +35,7 @@ class PipelineRequest(BaseModel):
     orientation: str = "vertical"
     run_whisper_srt: bool = True
     run_bg_remove: bool = True
+    keep_footage_audio: bool = True
 
 
 class RemoveBgRequest(BaseModel):
@@ -127,6 +128,7 @@ def api_run_pipeline(req: PipelineRequest):
                 orientation=req.orientation,
                 run_whisper_srt=req.run_whisper_srt,
                 run_bg_remove=req.run_bg_remove,
+                keep_footage_audio=req.keep_footage_audio,
                 log=log_fn,
             )
             JOBS[job_id]["result"] = res

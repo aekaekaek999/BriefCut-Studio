@@ -24,6 +24,7 @@ def run_full_pipeline(
     orientation: str = "auto",
     run_whisper_srt: bool = True,
     run_bg_remove: bool = True,
+    keep_footage_audio: bool = True,
     log: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
     preset = get_preset(preset_id)
@@ -182,9 +183,9 @@ def run_full_pipeline(
             dur_f = max(1, out_f - in_f)
             start_f = cursor_f
             end_f = cursor_f + dur_f
-            if is_audio_only:
+            if is_audio_only or keep_footage_audio:
                 audio_clips.append({
-                    "name": f"VO_{os.path.basename(vp)}",
+                    "name": f"{'VO' if is_audio_only else 'AUD'}_{os.path.basename(vp)}",
                     "path": vp,
                     "start_f": start_f,
                     "end_f": end_f,
@@ -279,25 +280,36 @@ def run_full_pipeline(
         if sc_files:
             primary = sc_files[0]
             offset_s = detect_start_offset_sec(os.path.basename(primary))
+            is_vid = os.path.splitext(primary)[1].lower() in (".mp4", ".mov")
+            p_dur_f = int(round((probe_duration(primary) or 10.0) * fps)) if is_vid else fps * 300
+            src_in_f = min(int(round(offset_s * fps)), max(0, p_dur_f - 1))
+            clip_end_f = min(sc_end, sc_start + max(1, p_dur_f - src_in_f)) if is_vid else sc_end
             v1_clips.append({
                 "name": f"S{idx}_{os.path.splitext(os.path.basename(primary))[0]}",
                 "path": primary,
                 "start_f": sc_start,
-                "end_f": sc_end,
-                "src_in_f": int(round(offset_s * fps)),
+                "end_f": clip_end_f,
+                "src_in_f": src_in_f,
+                "file_dur_f": p_dur_f,
             })
             if len(sc_files) > 1:
                 step = max(1, (sc_end - sc_start) // (len(sc_files) - 1))
                 for oi, ov in enumerate(sc_files[1:]):
                     os_f = sc_start + oi * step
                     oe_f = sc_end if oi == len(sc_files) - 2 else min(sc_end, sc_start + (oi + 1) * step)
+                    ov_is_vid = os.path.splitext(ov)[1].lower() in (".mp4", ".mov")
+                    ov_dur_f = int(round((probe_duration(ov) or 10.0) * fps)) if ov_is_vid else fps * 300
+                    ov_in_f = min(int(round(detect_start_offset_sec(os.path.basename(ov)) * fps)), max(0, ov_dur_f - 1))
+                    if ov_is_vid:
+                        oe_f = min(oe_f, os_f + max(1, ov_dur_f - ov_in_f))
                     if oe_f > os_f:
                         v2_clips.append({
                             "name": f"S{idx}_{os.path.splitext(os.path.basename(ov))[0]}",
                             "path": ov,
                             "start_f": os_f,
                             "end_f": oe_f,
-                            "src_in_f": int(round(detect_start_offset_sec(os.path.basename(ov)) * fps)),
+                            "src_in_f": ov_in_f,
+                            "file_dur_f": ov_dur_f,
                         })
 
         comment = ""

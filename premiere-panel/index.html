@@ -143,9 +143,20 @@
         'var before = app.project.sequences.numSequences;' +
         'var ok = app.project.importFiles(paths, true, app.project.rootItem, false);' +
         'var opened = "";' +
+        'var seq = null;' +
         'if(app.project.sequences.numSequences > before){' +
-        '  var seq = app.project.sequences[app.project.sequences.numSequences - 1];' +
+        '  seq = app.project.sequences[app.project.sequences.numSequences - 1];' +
         '  if(seq && seq.sequenceID){ app.project.openSequence(seq.sequenceID); opened = " + เปิด Timeline: " + seq.name; }' +
+        '}' +
+        'if(!seq) seq = app.project.activeSequence;' +
+        'if(seq && seq.createCaptionTrack){' +
+        '  var root = app.project.rootItem;' +
+        '  for(var k=root.children.numItems-1; k>=0; k--){' +
+        '    var it = root.children[k];' +
+        '    if(it && it.name && it.name.toLowerCase().indexOf(".srt") !== -1){' +
+        '      seq.createCaptionTrack(it, 0); opened += " + วางซับ .SRT บน Caption Track แล้ว"; break;' +
+        '    }' +
+        '  }' +
         '}' +
         'return (ok ? "✅ นำเข้าสำเร็จ " + paths.length + " ไฟล์" : "⚠️ Import เสร็จสิ้น") + opened;' +
         '})();';

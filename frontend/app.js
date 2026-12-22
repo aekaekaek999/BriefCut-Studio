@@ -66,6 +66,7 @@ document.getElementById("btn-run-pipeline").addEventListener("click", async () =
   const orientation = document.getElementById("inp-orientation").value;
   const runSrt = document.getElementById("chk-srt").checked;
   const runBg = document.getElementById("chk-bg").checked;
+  const keepAudio = document.getElementById("chk-keep-audio").checked;
 
   if (!projectDir) {
     alert("กรุณาระบุโฟลเดอร์งานปลายทาง (Project Folder Path)");
@@ -94,6 +95,7 @@ document.getElementById("btn-run-pipeline").addEventListener("click", async () =
       orientation: orientation,
       run_whisper_srt: runSrt,
       run_bg_remove: runBg,
+      keep_footage_audio: keepAudio,
     }),
   });
   const { job_id } = await res.json();
