@@ -168,7 +168,8 @@ def run_full_pipeline(
         if vo_candidates:
             log(f"3/6 No separate .wav VO found — using {len(vo_candidates)} video clip(s) as timeline timing.")
 
-    audio_clips = []
+    a1_vo_clips = []
+    a2_footage_clips = []
     vo_for_whisper = []
     cursor_f = 0
 
@@ -187,9 +188,19 @@ def run_full_pipeline(
             dur_f = max(1, out_f - in_f)
             start_f = cursor_f
             end_f = cursor_f + dur_f
-            if is_audio_only or keep_footage_audio:
-                audio_clips.append({
-                    "name": f"{'VO' if is_audio_only else 'AUD'}_{os.path.basename(vp)}",
+            if is_audio_only:
+                a1_vo_clips.append({
+                    "name": f"VO_{os.path.basename(vp)}",
+                    "path": vp,
+                    "start_f": start_f,
+                    "end_f": end_f,
+                    "src_in_f": in_f,
+                    "src_out_f": out_f,
+                    "file_dur_f": max(1, int(round(raw_dur * fps))),
+                })
+            elif keep_footage_audio:
+                a2_footage_clips.append({
+                    "name": f"AUD_{os.path.basename(vp)}",
                     "path": vp,
                     "start_f": start_f,
                     "end_f": end_f,
@@ -257,12 +268,21 @@ def run_full_pipeline(
     else:
         log("5/6 Footage scan complete.")
 
-    # Map visuals to scenes across V1/V2
-    v1_clips = []
-    v2_clips = []
+    # Dynamic non-overlapping video track allocator (V1, V2, V3, V4...)
+    video_tracks: List[List[Dict[str, Any]]] = [[]]
     markers = []
 
-    scene_slots = audio_clips if audio_clips else [
+    def place_on_free_track(clip: Dict[str, Any], min_track: int = 0):
+        while len(video_tracks) <= min_track:
+            video_tracks.append([])
+        for ti in range(min_track, len(video_tracks)):
+            tr = video_tracks[ti]
+            if not tr or tr[-1]["end_f"] <= clip["start_f"]:
+                tr.append(clip)
+                return
+        video_tracks.append([clip])
+
+    scene_slots = a1_vo_clips if a1_vo_clips else [
         {
             "start_f": int(round(v["timeline_start_s"] * fps)),
             "end_f": int(round((v["timeline_start_s"] + max(0.5, v["src_out_s"] - v["src_in_s"])) * fps)),
@@ -273,7 +293,6 @@ def run_full_pipeline(
     for idx, ac in enumerate(scene_slots, 1):
         sc_start = ac["start_f"]
         sc_end = ac["end_f"]
-        # Find scene-matched visuals (in folder S{idx}_* or filename starting with S{idx})
         sc_files = [
             p for p in all_visuals
             if re.search(rf"(?:^|[\\/])S\.?{idx}(?:_|\b)", os.path.relpath(p, footage_dir), re.IGNORECASE)
@@ -281,40 +300,22 @@ def run_full_pipeline(
         if not sc_files and idx - 1 < len(all_visuals):
             sc_files = [all_visuals[idx - 1]]
 
-        if sc_files:
-            primary = sc_files[0]
-            offset_s = detect_start_offset_sec(os.path.basename(primary))
-            is_vid = os.path.splitext(primary)[1].lower() in (".mp4", ".mov")
-            p_dur_f = int(round((probe_duration(primary) or 10.0) * fps)) if is_vid else fps * 300
+        # Place each visual on its own clean layer (V1 = primary, V2+ = overlays, zero collision!)
+        for layer_idx, fp in enumerate(sc_files):
+            offset_s = detect_start_offset_sec(os.path.basename(fp))
+            is_vid = os.path.splitext(fp)[1].lower() in (".mp4", ".mov")
+            p_dur_f = int(round((probe_duration(fp) or 10.0) * fps)) if is_vid else fps * 300
             src_in_f = min(int(round(offset_s * fps)), max(0, p_dur_f - 1))
             clip_end_f = min(sc_end, sc_start + max(1, p_dur_f - src_in_f)) if is_vid else sc_end
-            v1_clips.append({
-                "name": f"S{idx}_{os.path.splitext(os.path.basename(primary))[0]}",
-                "path": primary,
-                "start_f": sc_start,
-                "end_f": clip_end_f,
-                "src_in_f": src_in_f,
-                "file_dur_f": p_dur_f,
-            })
-            if len(sc_files) > 1:
-                step = max(1, (sc_end - sc_start) // (len(sc_files) - 1))
-                for oi, ov in enumerate(sc_files[1:]):
-                    os_f = sc_start + oi * step
-                    oe_f = sc_end if oi == len(sc_files) - 2 else min(sc_end, sc_start + (oi + 1) * step)
-                    ov_is_vid = os.path.splitext(ov)[1].lower() in (".mp4", ".mov")
-                    ov_dur_f = int(round((probe_duration(ov) or 10.0) * fps)) if ov_is_vid else fps * 300
-                    ov_in_f = min(int(round(detect_start_offset_sec(os.path.basename(ov)) * fps)), max(0, ov_dur_f - 1))
-                    if ov_is_vid:
-                        oe_f = min(oe_f, os_f + max(1, ov_dur_f - ov_in_f))
-                    if oe_f > os_f:
-                        v2_clips.append({
-                            "name": f"S{idx}_{os.path.splitext(os.path.basename(ov))[0]}",
-                            "path": ov,
-                            "start_f": os_f,
-                            "end_f": oe_f,
-                            "src_in_f": ov_in_f,
-                            "file_dur_f": ov_dur_f,
-                        })
+            if clip_end_f > sc_start:
+                place_on_free_track({
+                    "name": f"S{idx}_{os.path.splitext(os.path.basename(fp))[0]}",
+                    "path": fp,
+                    "start_f": sc_start,
+                    "end_f": clip_end_f,
+                    "src_in_f": src_in_f,
+                    "file_dur_f": p_dur_f,
+                }, min_track=layer_idx)
 
         comment = ""
         if brief_data and idx < len(brief_data["pages"]):
@@ -333,18 +334,18 @@ def run_full_pipeline(
         width=width,
         height=height,
         fps=fps,
-        video_tracks=[v1_clips, v2_clips],
-        audio_clips=audio_clips,
+        video_tracks=video_tracks,
+        audio_tracks=[a1_vo_clips, a2_footage_clips],
         markers=markers,
         total_frames=total_f,
     )
-    log(f"6/6 Premiere Pro XML ready -> {os.path.basename(xml_path)} ({total_f/fps:.2f}s)")
+    log(f"6/6 Premiere Pro XML ready -> {os.path.basename(xml_path)} ({total_f/fps:.2f}s, {len(video_tracks)} video tracks)")
 
     return {
         "project_dir": project_dir,
         "xml_path": xml_path,
         "srt_path": srt_path,
         "duration_seconds": round(total_f / fps, 2),
-        "scenes_count": len(audio_clips),
+        "scenes_count": len(scene_slots),
         "visuals_count": len(all_visuals),
     }

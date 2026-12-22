@@ -28,7 +28,7 @@ def build_premiere_xml(
     height: int,
     fps: int,
     video_tracks: List[List[Dict[str, Any]]],
-    audio_clips: List[Dict[str, Any]],
+    audio_tracks: List[List[Dict[str, Any]]],
     markers: List[Dict[str, Any]],
     total_frames: int,
 ) -> str:
@@ -120,25 +120,30 @@ def build_premiere_xml(
     asc = ET.SubElement(afmt, "samplecharacteristics")
     ET.SubElement(asc, "depth").text = "16"
     ET.SubElement(asc, "samplerate").text = "48000"
-    atr = ET.SubElement(audio, "track")
 
-    for idx, ac in enumerate(audio_clips, 1):
-        ci = ET.SubElement(atr, "clipitem", id=f"aclip-{idx}")
-        ET.SubElement(ci, "name").text = ac["name"]
-        ET.SubElement(ci, "enabled").text = "TRUE"
-        dur_f = max(1, ac["end_f"] - ac["start_f"])
-        ET.SubElement(ci, "duration").text = str(dur_f)
-        cr = ET.SubElement(ci, "rate")
-        ET.SubElement(cr, "timebase").text = str(fps)
-        ET.SubElement(cr, "ntsc").text = "FALSE"
-        ET.SubElement(ci, "start").text = str(ac["start_f"])
-        ET.SubElement(ci, "end").text = str(ac["end_f"])
-        ET.SubElement(ci, "in").text = str(ac["src_in_f"])
-        ET.SubElement(ci, "out").text = str(ac["src_out_f"])
-        attach_file(ci, ac["path"], is_audio=True, dur_frames=ac.get("file_dur_f", dur_f + 300))
-        st = ET.SubElement(ci, "sourcetrack")
-        ET.SubElement(st, "mediatype").text = "audio"
-        ET.SubElement(st, "trackindex").text = "1"
+    aclip_counter = [0]
+    for a_clips in audio_tracks:
+        if not a_clips:
+            continue
+        atr = ET.SubElement(audio, "track")
+        for ac in a_clips:
+            aclip_counter[0] += 1
+            ci = ET.SubElement(atr, "clipitem", id=f"aclip-{aclip_counter[0]}")
+            ET.SubElement(ci, "name").text = ac["name"]
+            ET.SubElement(ci, "enabled").text = "TRUE"
+            dur_f = max(1, ac["end_f"] - ac["start_f"])
+            ET.SubElement(ci, "duration").text = str(dur_f)
+            cr = ET.SubElement(ci, "rate")
+            ET.SubElement(cr, "timebase").text = str(fps)
+            ET.SubElement(cr, "ntsc").text = "FALSE"
+            ET.SubElement(ci, "start").text = str(ac["start_f"])
+            ET.SubElement(ci, "end").text = str(ac["end_f"])
+            ET.SubElement(ci, "in").text = str(ac["src_in_f"])
+            ET.SubElement(ci, "out").text = str(ac["src_out_f"])
+            attach_file(ci, ac["path"], is_audio=True, dur_frames=ac.get("file_dur_f", dur_f + 300))
+            st = ET.SubElement(ci, "sourcetrack")
+            ET.SubElement(st, "mediatype").text = "audio"
+            ET.SubElement(st, "trackindex").text = "1"
 
     for mk in markers:
         m_el = ET.SubElement(seq, "marker")
