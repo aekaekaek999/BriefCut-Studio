@@ -97,9 +97,10 @@ def run_full_pipeline(
                     fid = dinfo["id"]
                     downloaded_ids.add(fid)
                     try:
-                        dl_url = f"https://drive.google.com/uc?export=download&id={fid}"
+                        # Use drive.usercontent.google.com with confirm=t so large videos (>25MB) download cleanly!
+                        dl_url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
                         req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
-                        with urllib.request.urlopen(req, timeout=45) as resp:
+                        with urllib.request.urlopen(req, timeout=120) as resp:
                             cd = resp.headers.get("Content-Disposition", "")
                             ct = (resp.headers.get("Content-Type") or "").lower()
                             data = resp.read()
