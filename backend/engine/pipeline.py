@@ -232,11 +232,15 @@ def run_full_pipeline(
             a1_vo_clips.append(c)
             place_on_free_audio_track(c, min_track=0)  # Main VO / Speaker ALWAYS on A1!
             if has_audio_stream(vp):
+                b_script = ""
+                if brief_data and sc_num < len(brief_data["pages"]):
+                    b_script = brief_data["pages"][sc_num].get("script", "")
                 vo_for_whisper.append({
                     "path": vp,
                     "timeline_start_s": start_f / fps,
                     "src_in_s": in_f / fps,
                     "src_out_s": out_f / fps,
+                    "brief_script": b_script,
                 })
             cursor_f = end_f
     else:

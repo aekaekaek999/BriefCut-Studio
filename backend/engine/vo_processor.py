@@ -68,14 +68,49 @@ def detect_speech_bounds(wav_path: str, noise_db: int = -35, pad_s: float = 0.08
 
 def apply_thai_srt_rules(text: str, rules: Dict[str, Any]) -> str:
     t = text.strip()
-    t = re.sub(r"^[-*•#]+\s*", "", t)
+    # Remove any markdown, bullets, leading symbols, quotes
+    t = re.sub(r"^[-*•#>]+\s*", "", t)
+    t = re.sub(r"[*_`~]", "", t)
     if rules.get("omit_khrap", True):
-        t = re.sub(r"\s*ครับ\b", "", t)
+        t = re.sub(r"\s*ครับ(?:\s|$|[.,!?])", " ", t)
+        t = t.replace("ครับ", "")
     if rules.get("space_before_mai_yamok", True):
         t = re.sub(r"([^\s])ๆ", r"\1 ๆ", t)
     if rules.get("capitalize_english", True):
         t = re.sub(r"\b([a-z])([a-zA-Z0-9]*)\b", lambda m: m.group(1).upper() + m.group(2), t)
-    return " ".join(t.split())
+    return " ".join(t.split()).strip()
+
+
+def _split_script_to_chunks(script: str, max_chars: int = 16) -> List[str]:
+    """Split a brief script into concise 1-line Thai subtitle chunks (~6-16 chars / <=4 words)."""
+    clean = re.sub(r"\s+", " ", script).strip()
+    if not clean:
+        return []
+    # Split on natural pauses/spaces first, then sub-split long Thai phrases cleanly
+    parts = re.split(r"[\s,،、/]+", clean)
+    chunks: List[str] = []
+    buf = ""
+    for p in parts:
+        if not p:
+            continue
+        if len(p) > max_chars:
+            if buf:
+                chunks.append(buf)
+                buf = ""
+            # Slice long unspaced Thai phrase into balanced ~max_chars pieces
+            i = 0
+            while i < len(p):
+                chunks.append(p[i : i + max_chars])
+                i += max_chars
+        elif len(buf) + len(p) + (1 if buf else 0) <= max_chars:
+            buf = f"{buf} {p}".strip() if buf else p
+        else:
+            if buf:
+                chunks.append(buf)
+            buf = p
+    if buf:
+        chunks.append(buf)
+    return chunks
 
 
 def transcribe_vo_files(
@@ -85,13 +120,12 @@ def transcribe_vo_files(
 ) -> List[Dict[str, Any]]:
     """
     100% Offline Thai transcription via faster-whisper on CPU.
-    vo_files items: {path, timeline_start_s, src_in_s, src_out_s}
-    Returns list of SRT blocks: {index, start_s, end_s, text}
+    Uses brief_script (when available) as initial_prompt + exact text alignment onto Whisper speech timing!
     """
     from faster_whisper import WhisperModel
 
     model = WhisperModel(model_size, device="cpu", compute_type="int8")
-    max_chars = int(srt_rules.get("max_chars", 22))
+    max_chars = int(srt_rules.get("max_chars", 16))
     blocks: List[Dict[str, Any]] = []
 
     for item in vo_files:
@@ -99,7 +133,14 @@ def transcribe_vo_files(
             ["ffmpeg", "-v", "quiet", "-i", item["path"], "-f", "f32le", "-ac", "1", "-ar", "16000", "-"]
         )
         audio = np.frombuffer(pcm, dtype=np.float32)
-        segments, _ = model.transcribe(audio, language="th", word_timestamps=True, beam_size=5)
+        brief_script = (item.get("brief_script") or "").strip()
+        segments, _ = model.transcribe(
+            audio,
+            language="th",
+            word_timestamps=True,
+            beam_size=5,
+            initial_prompt=brief_script if brief_script else None,
+        )
 
         words = []
         for seg in segments:
@@ -107,14 +148,38 @@ def transcribe_vo_files(
                 for w in seg.words:
                     words.append((w.start, w.end, w.word))
 
-        # Group words into concise single-line blocks
+        # If we have the exact brief script AND Whisper detected speech bounds, align exact brief text onto speech timing!
+        if brief_script and words:
+            sp_start = max(item["src_in_s"], words[0][0])
+            sp_end = min(item["src_out_s"], words[-1][1])
+            if sp_end <= sp_start + 0.1:
+                sp_start, sp_end = item["src_in_s"], item["src_out_s"]
+
+            chunks = [apply_thai_srt_rules(c, srt_rules) for c in _split_script_to_chunks(brief_script, max_chars)]
+            chunks = [c for c in chunks if c]
+            total_len = sum(len(c) for c in chunks) or 1
+            cur_s = sp_start
+            span = max(0.2, sp_end - sp_start)
+            for ci, ch in enumerate(chunks):
+                dur = span * (len(ch) / total_len)
+                end_s = sp_end if ci == len(chunks) - 1 else min(sp_end, cur_s + dur)
+                t_s = item["timeline_start_s"] + max(0.0, cur_s - item["src_in_s"])
+                t_e = item["timeline_start_s"] + max(0.0, end_s - item["src_in_s"])
+                if t_e > t_s:
+                    blocks.append({"start_s": t_s, "end_s": t_e, "text": ch})
+                cur_s = end_s
+            continue
+
+        # Fallback: group Whisper words into concise single-line blocks
         buf_text = ""
         buf_start = None
         buf_end = None
         for ws, we, wt in words:
             if buf_start is None:
                 buf_start = ws
-            if len((buf_text + wt).strip()) > max_chars and buf_text.strip():
+            # Break on natural pause > 0.28s (emphasis / phrase boundary) or max_chars
+            pause_gap = (ws - buf_end) if buf_end is not None else 0.0
+            if (len((buf_text + wt).strip()) > max_chars or pause_gap >= 0.28) and buf_text.strip():
                 clean = apply_thai_srt_rules(buf_text, srt_rules)
                 if clean:
                     t_s = item["timeline_start_s"] + max(0.0, buf_start - item["src_in_s"])
