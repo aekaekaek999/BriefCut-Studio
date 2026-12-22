@@ -146,9 +146,18 @@ def run_full_pipeline(
     else:
         log("2/6 No brief PDF provided — running in local folder auto-assembly mode.")
 
-    # Locate VO files (audio-only first; fallback to video clips with audio or visual-only scenes)
+    # Locate VO / Speaker A-Roll files in STRICT natural Scene order (S1, S2, ..., S9, S10, S11, S12)
     vo_dir = os.path.join(project_dir, "01_Voice_Over")
     footage_dir = os.path.join(project_dir, "02_Footage")
+
+    def _walk_sorted(base_dir: str):
+        out = []
+        for root_d, dirs, files in os.walk(base_dir):
+            dirs[:] = sorted([d for d in dirs if "originals_backup" not in d.lower()], key=_natural_key)
+            for fn in sorted(files, key=_natural_key):
+                out.append(os.path.join(root_d, fn))
+        return out
+
     vo_candidates = []
     for ext in ("*.wav", "*.mp3", "*.m4a", "*.aac"):
         vo_candidates.extend(glob.glob(os.path.join(vo_dir, ext)))
@@ -157,18 +166,23 @@ def run_full_pipeline(
             vo_candidates.extend(glob.glob(os.path.join(project_dir, ext)))
     vo_candidates = sorted(set(vo_candidates), key=_natural_key)
 
-    # Fallback: check for talking-head / speaker .mp4/.mov clips in 02_Footage
+    # Fallback: if no separate .wav VO, collect Speaker A-Roll video clips (.MOV first, or .mp4 with audio) in S1->S12 order!
+    speaker_mode = False
     if not vo_candidates:
-        for root_d, _, files in os.walk(footage_dir):
-            if "_originals_backup" in root_d or "originals_backup" in root_d:
-                continue
-            for fn in sorted(files, key=_natural_key):
-                if os.path.splitext(fn)[1].lower() in (".mp4", ".mov"):
-                    vo_candidates.append(os.path.join(root_d, fn))
-        if vo_candidates:
-            log(f"3/6 No separate .wav VO found — using {len(vo_candidates)} video clip(s) as timeline timing.")
+        all_walked = _walk_sorted(footage_dir)
+        mov_clips = [p for p in all_walked if os.path.splitext(p)[1].lower() == ".mov" and has_audio_stream(p)]
+        if mov_clips:
+            vo_candidates = mov_clips
+            speaker_mode = True
+            log(f"3/6 Found {len(vo_candidates)} Speaker A-Roll (.MOV) clips in S1->S12 order.")
+        else:
+            mp4_aud = [p for p in all_walked if os.path.splitext(p)[1].lower() == ".mp4" and has_audio_stream(p)]
+            if mp4_aud:
+                vo_candidates = mp4_aud
+                speaker_mode = True
+                log(f"3/6 Found {len(vo_candidates)} video clips with audio in S1->S12 order.")
 
-    audio_tracks: List[List[Dict[str, Any]]] = [[], []]  # A1 = VO, A2+ = Footage audio (expands dynamically)
+    audio_tracks: List[List[Dict[str, Any]]] = [[], []]  # A1 = Main VO / Speaker A-Roll, A2+ = B-Roll audio
     def place_on_free_audio_track(clip: Dict[str, Any], min_track: int = 0):
         while len(audio_tracks) <= min_track:
             audio_tracks.append([])
@@ -184,10 +198,10 @@ def run_full_pipeline(
     cursor_f = 0
 
     if vo_candidates:
-        log(f"3/6 Found {len(vo_candidates)} voice/video clip(s). Detecting speech bounds...")
+        log(f"3/6 Processing {len(vo_candidates)} main voice/speaker clip(s) in exact brief order...")
         for idx, vp in enumerate(vo_candidates, 1):
             is_audio_only = os.path.splitext(vp)[1].lower() in (".wav", ".mp3", ".m4a", ".aac")
-            if is_audio_only and preset.get("trim_silence", True):
+            if preset.get("trim_silence", True) and has_audio_stream(vp):
                 sin_s, sout_s, raw_dur = detect_speech_bounds(vp, noise_db=int(preset.get("silence_db", -35)))
             else:
                 raw_dur = probe_duration(vp) or 4.0
@@ -198,34 +212,32 @@ def run_full_pipeline(
             dur_f = max(1, out_f - in_f)
             start_f = cursor_f
             end_f = cursor_f + dur_f
-            if is_audio_only:
-                c = {
-                    "name": f"VO_{os.path.basename(vp)}",
-                    "path": vp,
-                    "start_f": start_f,
-                    "end_f": end_f,
-                    "src_in_f": in_f,
-                    "src_out_f": out_f,
-                    "file_dur_f": max(1, int(round(raw_dur * fps))),
-                }
-                a1_vo_clips.append(c)
-                place_on_free_audio_track(c, min_track=0)
-            elif keep_footage_audio and has_audio_stream(vp):
-                place_on_free_audio_track({
-                    "name": f"AUD_{os.path.basename(vp)}",
-                    "path": vp,
-                    "start_f": start_f,
-                    "end_f": end_f,
-                    "src_in_f": in_f,
-                    "src_out_f": out_f,
-                    "file_dur_f": max(1, int(round(raw_dur * fps))),
-                }, min_track=1)
-            vo_for_whisper.append({
+
+            # Extract scene number from parent folder name (e.g. S1, S2, S10) if present
+            rel_vp = os.path.relpath(vp, footage_dir) if speaker_mode else ""
+            m_sc = re.search(r"(?:^|[\\/])S\.?(\d+)(?:_|\b|[\\/])", rel_vp, re.IGNORECASE)
+            sc_num = int(m_sc.group(1)) if m_sc else idx
+
+            c = {
+                "name": f"S{sc_num}_{os.path.basename(vp)}",
                 "path": vp,
-                "timeline_start_s": start_f / fps,
-                "src_in_s": in_f / fps,
-                "src_out_s": out_f / fps,
-            })
+                "scene_num": sc_num,
+                "is_speaker_video": not is_audio_only,
+                "start_f": start_f,
+                "end_f": end_f,
+                "src_in_f": in_f,
+                "src_out_f": out_f,
+                "file_dur_f": max(1, int(round(raw_dur * fps))),
+            }
+            a1_vo_clips.append(c)
+            place_on_free_audio_track(c, min_track=0)  # Main VO / Speaker ALWAYS on A1!
+            if has_audio_stream(vp):
+                vo_for_whisper.append({
+                    "path": vp,
+                    "timeline_start_s": start_f / fps,
+                    "src_in_s": in_f / fps,
+                    "src_out_s": out_f / fps,
+                })
             cursor_f = end_f
     else:
         # Pure visual/image brief without audio — create 4.0s per scene from brief pages
@@ -263,15 +275,11 @@ def run_full_pipeline(
     else:
         log("4/6 Skipped SRT generation (no audio or disabled).")
 
-    # Scan footage & optionally remove light backgrounds
-    footage_dir = os.path.join(project_dir, "02_Footage")
-    all_visuals = []
-    for root_d, _, files in os.walk(footage_dir):
-        if "_originals_backup" in root_d or "originals_backup" in root_d:
-            continue
-        for fn in sorted(files, key=_natural_key):
-            if os.path.splitext(fn)[1].lower() in (".mp4", ".mov", ".png", ".jpg", ".jpeg", ".jfif"):
-                all_visuals.append(os.path.join(root_d, fn))
+    # Scan footage in natural S1->S12 order & optionally remove light/dark backgrounds
+    all_visuals = [
+        p for p in _walk_sorted(footage_dir)
+        if os.path.splitext(p)[1].lower() in (".mp4", ".mov", ".png", ".jpg", ".jpeg", ".jfif")
+    ]
 
     if run_bg_remove and all_visuals:
         img_targets = [p for p in all_visuals if os.path.splitext(p)[1].lower() in (".png", ".jpg", ".jpeg")]
@@ -303,17 +311,37 @@ def run_full_pipeline(
         for v in vo_for_whisper
     ]
 
+    placed_scene_overlays = set()
     for idx, ac in enumerate(scene_slots, 1):
         sc_start = ac["start_f"]
         sc_end = ac["end_f"]
+        sc_num = ac.get("scene_num", idx)
+
+        # 1. If this slot is a Speaker A-Roll video, place it cleanly on V1 synced 1:1 with A1!
+        start_overlay_track = 0
+        if ac.get("is_speaker_video") and ac.get("path"):
+            place_on_free_track({
+                "name": ac["name"],
+                "path": ac["path"],
+                "start_f": sc_start,
+                "end_f": sc_end,
+                "src_in_f": ac["src_in_f"],
+                "file_dur_f": ac["file_dur_f"],
+            }, min_track=0)
+            start_overlay_track = 1
+
+        # 2. Find B-roll / overlay files belonging to Scene sc_num (excluding speaker A-roll already on V1)
         sc_files = [
             p for p in all_visuals
-            if re.search(rf"(?:^|[\\/])S\.?{idx}(?:_|\b)", os.path.relpath(p, footage_dir), re.IGNORECASE)
+            if p not in vo_candidates
+            and re.search(rf"(?:^|[\\/])S\.?{sc_num}(?:_|\b|[\\/])", os.path.relpath(p, footage_dir), re.IGNORECASE)
         ]
-        if not sc_files and idx - 1 < len(all_visuals):
-            sc_files = [all_visuals[idx - 1]]
+        if sc_num in placed_scene_overlays:
+            sc_files = []  # Don't duplicate overlays across multiple takes of the same scene
+        elif sc_files:
+            placed_scene_overlays.add(sc_num)
 
-        # Place each visual on its own clean layer, syncing overlay start to matching SRT phrase when possible!
+        # Place each overlay on its own clean layer (V2, V3, V4...), syncing to matching SRT phrase when possible!
         for layer_idx, fp in enumerate(sc_files):
             stem = os.path.splitext(os.path.basename(fp))[0]
             offset_s = detect_start_offset_sec(os.path.basename(fp))
@@ -321,9 +349,8 @@ def run_full_pipeline(
             p_dur_f = int(round((probe_duration(fp) or 10.0) * fps)) if is_vid else fps * 300
             src_in_f = min(int(round(offset_s * fps)), max(0, p_dur_f - 1))
 
-            # Phrase-level sync: if overlay filename keyword appears in this scene's SRT blocks, start there!
             clip_start_f = sc_start
-            if layer_idx > 0 and srt_blocks:
+            if srt_blocks:
                 kw = re.sub(r"^(?:S\.?\d+_|ฟุต|ภาพ|พื้นหลัง)", "", stem).strip()
                 if len(kw) >= 3:
                     for b in srt_blocks:
@@ -335,16 +362,16 @@ def run_full_pipeline(
             clip_end_f = min(sc_end, clip_start_f + max(1, p_dur_f - src_in_f)) if is_vid else sc_end
             if clip_end_f > clip_start_f:
                 place_on_free_track({
-                    "name": f"S{idx}_{stem}",
+                    "name": f"S{sc_num}_{stem}",
                     "path": fp,
                     "start_f": clip_start_f,
                     "end_f": clip_end_f,
                     "src_in_f": src_in_f,
                     "file_dur_f": p_dur_f,
-                }, min_track=layer_idx)
-                if is_vid and keep_footage_audio and fp not in vo_candidates and has_audio_stream(fp):
+                }, min_track=start_overlay_track + layer_idx)
+                if is_vid and keep_footage_audio and has_audio_stream(fp):
                     place_on_free_audio_track({
-                        "name": f"AUD_S{idx}_{stem}",
+                        "name": f"AUD_S{sc_num}_{stem}",
                         "path": fp,
                         "start_f": clip_start_f,
                         "end_f": clip_end_f,
@@ -354,9 +381,9 @@ def run_full_pipeline(
                     }, min_track=1)
 
         comment = ""
-        if brief_data and idx < len(brief_data["pages"]):
-            comment = brief_data["pages"][idx].get("script", "")
-        markers.append({"frame": sc_start, "name": f"Scene {idx}", "comment": comment})
+        if brief_data and sc_num < len(brief_data["pages"]):
+            comment = brief_data["pages"][sc_num].get("script", "")
+        markers.append({"frame": sc_start, "name": f"Scene {sc_num}", "comment": comment})
 
     outro_f = int(round(float(preset.get("outro_seconds", 3.0)) * fps))
     total_f = cursor_f + outro_f
