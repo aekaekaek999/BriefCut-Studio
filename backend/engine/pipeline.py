@@ -168,8 +168,18 @@ def run_full_pipeline(
         if vo_candidates:
             log(f"3/6 No separate .wav VO found — using {len(vo_candidates)} video clip(s) as timeline timing.")
 
+    audio_tracks: List[List[Dict[str, Any]]] = [[], []]  # A1 = VO, A2+ = Footage audio (expands dynamically)
+    def place_on_free_audio_track(clip: Dict[str, Any], min_track: int = 0):
+        while len(audio_tracks) <= min_track:
+            audio_tracks.append([])
+        for ti in range(min_track, len(audio_tracks)):
+            tr = audio_tracks[ti]
+            if not tr or tr[-1]["end_f"] <= clip["start_f"]:
+                tr.append(clip)
+                return
+        audio_tracks.append([clip])
+
     a1_vo_clips = []
-    a2_footage_clips = []
     vo_for_whisper = []
     cursor_f = 0
 
@@ -189,7 +199,7 @@ def run_full_pipeline(
             start_f = cursor_f
             end_f = cursor_f + dur_f
             if is_audio_only:
-                a1_vo_clips.append({
+                c = {
                     "name": f"VO_{os.path.basename(vp)}",
                     "path": vp,
                     "start_f": start_f,
@@ -197,9 +207,11 @@ def run_full_pipeline(
                     "src_in_f": in_f,
                     "src_out_f": out_f,
                     "file_dur_f": max(1, int(round(raw_dur * fps))),
-                })
+                }
+                a1_vo_clips.append(c)
+                place_on_free_audio_track(c, min_track=0)
             elif keep_footage_audio:
-                a2_footage_clips.append({
+                place_on_free_audio_track({
                     "name": f"AUD_{os.path.basename(vp)}",
                     "path": vp,
                     "start_f": start_f,
@@ -207,7 +219,7 @@ def run_full_pipeline(
                     "src_in_f": in_f,
                     "src_out_f": out_f,
                     "file_dur_f": max(1, int(round(raw_dur * fps))),
-                })
+                }, min_track=1)
             vo_for_whisper.append({
                 "path": vp,
                 "timeline_start_s": start_f / fps,
@@ -316,6 +328,16 @@ def run_full_pipeline(
                     "src_in_f": src_in_f,
                     "file_dur_f": p_dur_f,
                 }, min_track=layer_idx)
+                if is_vid and keep_footage_audio and fp not in vo_candidates:
+                    place_on_free_audio_track({
+                        "name": f"AUD_S{idx}_{os.path.splitext(os.path.basename(fp))[0]}",
+                        "path": fp,
+                        "start_f": sc_start,
+                        "end_f": clip_end_f,
+                        "src_in_f": src_in_f,
+                        "src_out_f": src_in_f + (clip_end_f - sc_start),
+                        "file_dur_f": p_dur_f,
+                    }, min_track=1)
 
         comment = ""
         if brief_data and idx < len(brief_data["pages"]):
@@ -335,11 +357,11 @@ def run_full_pipeline(
         height=height,
         fps=fps,
         video_tracks=video_tracks,
-        audio_tracks=[a1_vo_clips, a2_footage_clips],
+        audio_tracks=audio_tracks,
         markers=markers,
         total_frames=total_f,
     )
-    log(f"6/6 Premiere Pro XML ready -> {os.path.basename(xml_path)} ({total_f/fps:.2f}s, {len(video_tracks)} video tracks)")
+    log(f"6/6 Premiere Pro XML ready -> {os.path.basename(xml_path)} ({total_f/fps:.2f}s, {len(video_tracks)}V / {len([t for t in audio_tracks if t])}A tracks)")
 
     return {
         "project_dir": project_dir,
