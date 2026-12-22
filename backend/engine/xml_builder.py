@@ -81,17 +81,19 @@ def build_premiere_xml(
         ET.SubElement(fr, "ntsc").text = "FALSE"
         ET.SubElement(fe, "duration").text = str(max(1, dur_frames))
         fm = ET.SubElement(fe, "media")
-        if not is_audio:
+        ext = os.path.splitext(full_path)[1].lower()
+        is_video_file = ext in (".mp4", ".mov", ".mkv", ".avi")
+        if not is_audio or is_video_file:
             fv = ET.SubElement(fm, "video")
             fsc = ET.SubElement(fv, "samplecharacteristics")
             ET.SubElement(fsc, "width").text = str(width)
             ET.SubElement(fsc, "height").text = str(height)
-        else:
+        if is_audio or is_video_file:
             fa = ET.SubElement(fm, "audio")
             fasc = ET.SubElement(fa, "samplecharacteristics")
             ET.SubElement(fasc, "depth").text = "16"
             ET.SubElement(fasc, "samplerate").text = "48000"
-            ET.SubElement(fa, "channelcount").text = "1"
+            ET.SubElement(fa, "channelcount").text = "2" if is_video_file else "1"
 
     clip_counter = [0]
     for clips in video_tracks:
