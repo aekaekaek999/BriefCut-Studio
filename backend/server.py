@@ -12,7 +12,7 @@ from engine.presets import load_presets, save_preset, delete_preset
 from engine.bg_remover import batch_remove_backgrounds
 from engine.brief_parser import parse_brief_pdf
 from engine.pipeline import run_full_pipeline
-from engine.updater import load_config, save_config, update_from_github
+from engine.updater import load_config, save_config, update_from_github, check_for_update
 
 app = FastAPI(title="BriefCut Studio API", version="1.0.0")
 
@@ -57,6 +57,11 @@ class UpdateRequest(BaseModel):
 @app.get("/api/config")
 def api_get_config():
     return load_config()
+
+
+@app.get("/api/check-update")
+def api_check_update():
+    return check_for_update()
 
 
 @app.post("/api/update")

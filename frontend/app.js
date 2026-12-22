@@ -208,44 +208,25 @@ document.getElementById("btn-save-preset").addEventListener("click", async () =>
   }
 }
 
-document.getElementById("btn-auto-update").addEventListener("click", async () => {
-  const cfgRes = await fetch("/api/config");
-  const cfg = await cfgRes.json();
-  let repo = cfg.github_repo || "";
-  if (!repo) {
-    repo = prompt("ใส่ลิงก์หรือชื่อ GitHub Repo (เช่น username/BriefCut-Studio):");
-    if (!repo) return;
-  }
+function setUpdateBtnState(hasUpdate) {
   const btn = document.getElementById("btn-auto-update");
-  btn.disabled = true;
-  btn.textContent = "⏳ กำลังอัปเดต...";
-  try {
-    const res = await fetch("/api/update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ github_repo: repo, branch: cfg.branch || "main" }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Update failed");
-    alert("✅ " + data.message);
-  } catch (e) {
-    alert("❌ อัปเดตไม่สำเร็จ: " + e.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "🔄 อัปเดตจาก GitHub";
-  }
-});
-
-loadPresets();
-});
-
-function sendToPremiere() {
-  const r = window.__LAST_RESULT__;
-  if (!r) return;
-  if (window.parent && window.parent !== window) {
-    window.parent.postMessage({ type: "BRIEFCUT_IMPORT", xmlPath: r.xml_path, srtPath: r.srt_path }, "*");
+  btn.textContent = "อัปเดต";
+  if (hasUpdate) {
+    btn.style.background = "linear-gradient(135deg, #16a34a, #22c55e)";
+    btn.style.boxShadow = "0 6px 18px rgba(34, 197, 94, 0.35)";
   } else {
-    alert("เปิด BriefCut Studio ผ่านแผงใน Premiere Pro (Window > Extensions > BriefCut Studio) เพื่อส่งเข้าโปรเจกต์อัตโนมัติได้เลยครับ\n\nXML: " + r.xml_path);
+    btn.style.background = "linear-gradient(135deg, #dc2626, #ef4444)";
+    btn.style.boxShadow = "0 6px 18px rgba(239, 68, 68, 0.25)";
+  }
+}
+
+async function checkUpdateStatus() {
+  try {
+    const r = await fetch("/api/check-update");
+    const d = await r.json();
+    setUpdateBtnState(Boolean(d.has_update));
+  } catch (_) {
+    setUpdateBtnState(false);
   }
 }
 
@@ -259,7 +240,7 @@ document.getElementById("btn-auto-update").addEventListener("click", async () =>
   }
   const btn = document.getElementById("btn-auto-update");
   btn.disabled = true;
-  btn.textContent = "⏳ กำลังอัปเดต...";
+  btn.textContent = "กำลังอัปเดต...";
   try {
     const res = await fetch("/api/update", {
       method: "POST",
@@ -268,13 +249,80 @@ document.getElementById("btn-auto-update").addEventListener("click", async () =>
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Update failed");
+    setUpdateBtnState(false); // Red = already updated!
     alert("✅ " + data.message);
   } catch (e) {
     alert("❌ อัปเดตไม่สำเร็จ: " + e.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = "🔄 อัปเดตจาก GitHub";
+    btn.textContent = "อัปเดต";
   }
 });
 
+checkUpdateStatus();
+loadPresets();
+});
+
+function sendToPremiere() {
+  const r = window.__LAST_RESULT__;
+  if (!r) return;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: "BRIEFCUT_IMPORT", xmlPath: r.xml_path, srtPath: r.srt_path }, "*");
+  } else {
+    alert("เปิด BriefCut Studio ผ่านแผงใน Premiere Pro (Window > Extensions > BriefCut Studio) เพื่อส่งเข้าโปรเจกต์อัตโนมัติได้เลยครับ\n\nXML: " + r.xml_path);
+  }
+}
+
+function setUpdateBtnState(hasUpdate) {
+  const btn = document.getElementById("btn-auto-update");
+  btn.textContent = "อัปเดต";
+  if (hasUpdate) {
+    btn.style.background = "linear-gradient(135deg, #16a34a, #22c55e)";
+    btn.style.boxShadow = "0 6px 18px rgba(34, 197, 94, 0.35)";
+  } else {
+    btn.style.background = "linear-gradient(135deg, #dc2626, #ef4444)";
+    btn.style.boxShadow = "0 6px 18px rgba(239, 68, 68, 0.25)";
+  }
+}
+
+async function checkUpdateStatus() {
+  try {
+    const r = await fetch("/api/check-update");
+    const d = await r.json();
+    setUpdateBtnState(Boolean(d.has_update));
+  } catch (_) {
+    setUpdateBtnState(false);
+  }
+}
+
+document.getElementById("btn-auto-update").addEventListener("click", async () => {
+  const cfgRes = await fetch("/api/config");
+  const cfg = await cfgRes.json();
+  let repo = cfg.github_repo || "";
+  if (!repo) {
+    repo = prompt("ใส่ลิงก์หรือชื่อ GitHub Repo (เช่น username/BriefCut-Studio):");
+    if (!repo) return;
+  }
+  const btn = document.getElementById("btn-auto-update");
+  btn.disabled = true;
+  btn.textContent = "กำลังอัปเดต...";
+  try {
+    const res = await fetch("/api/update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ github_repo: repo, branch: cfg.branch || "main" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Update failed");
+    setUpdateBtnState(false); // Red = already updated!
+    alert("✅ " + data.message);
+  } catch (e) {
+    alert("❌ อัปเดตไม่สำเร็จ: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "อัปเดต";
+  }
+});
+
+checkUpdateStatus();
 loadPresets();

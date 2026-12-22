@@ -28,6 +28,28 @@ def save_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return cfg
 
 
+def check_for_update(repo: str = "", branch: str = "main") -> Dict[str, Any]:
+    """Check GitHub latest commit SHA vs local last_sha to tell UI green (update available) vs red (up to date)."""
+    cfg = load_config()
+    target_repo = (repo or cfg.get("github_repo", "")).strip()
+    if not target_repo or "/" not in target_repo:
+        return {"has_update": False, "latest_sha": "", "local_sha": cfg.get("last_sha", "")}
+    try:
+        api_url = f"https://api.github.com/repos/{target_repo}/commits/{branch}"
+        req = urllib.request.Request(api_url, headers={"User-Agent": "BriefCut-Studio-Updater/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            info = json.loads(resp.read().decode("utf-8"))
+        latest_sha = info.get("sha", "")
+        local_sha = cfg.get("last_sha", "")
+        return {
+            "has_update": bool(latest_sha and latest_sha != local_sha),
+            "latest_sha": latest_sha,
+            "local_sha": local_sha,
+        }
+    except Exception:
+        return {"has_update": False, "latest_sha": "", "local_sha": cfg.get("last_sha", "")}
+
+
 def update_from_github(repo: str = "", branch: str = "main") -> Dict[str, Any]:
     """
     100% Pure-Python Auto-Updater (no git required on user's machine).
@@ -80,8 +102,11 @@ def update_from_github(repo: str = "", branch: str = "main") -> Dict[str, Any]:
                 os.makedirs(os.path.dirname(d), exist_ok=True)
                 shutil.copy2(s, d)
 
+    chk = check_for_update(target_repo, branch)
     cfg["github_repo"] = target_repo
     cfg["branch"] = branch
+    if chk.get("latest_sha"):
+        cfg["last_sha"] = chk["latest_sha"]
     save_config(cfg)
 
     return {
